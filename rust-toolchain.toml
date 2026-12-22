@@ -1,0 +1,5 @@
+# Pinned toolchain for reproducible builds.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,16 @@
+[package]
+name = "fsx-domain"
+description = "FSX domain rules: validated inputs and deterministic change plans"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+fsx-types.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

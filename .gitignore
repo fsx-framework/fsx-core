@@ -1,0 +1,29 @@
+# Developer output and local evidence
+target/
+/dist/
+/.local/
+node_modules/
+__pycache__/
+*.pyc
+*.log
+
+# Local server settings and credentials
+.env
+.env.*
+!.env.example
+credentials/
+adapter.cfg
+*.key
+*.pem
+*.pfx
+*.p12
+server.cfg
+txData/
+
+# Live SQLite state, including recovery files
+*.sqlite
+*.sqlite3
+*.db
+*-wal
+*-shm
+*-journal
