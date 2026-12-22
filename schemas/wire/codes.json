@@ -1,0 +1,105 @@
+{
+  "spdx": "Apache-2.0",
+  "about": "Public error codes, retry actions and receipt reasons for wire 1.0 and the SDK. The Rust, JS and Lua implementations follow this file.",
+  "version": "1.0",
+  "retry": [
+    "fix",
+    "never",
+    "refresh",
+    "backoff",
+    "resolve",
+    "operator"
+  ],
+  "codes": [
+    {
+      "code": "INVALID_ARGUMENT",
+      "retry": "fix"
+    },
+    {
+      "code": "NOT_YIELDABLE",
+      "retry": "fix"
+    },
+    {
+      "code": "UNSUPPORTED",
+      "retry": "fix"
+    },
+    {
+      "code": "FORBIDDEN",
+      "retry": "never"
+    },
+    {
+      "code": "ID_CONFLICT",
+      "retry": "never"
+    },
+    {
+      "code": "NO_JOB",
+      "retry": "never"
+    },
+    {
+      "code": "POLICY_DENIED",
+      "retry": "never"
+    },
+    {
+      "code": "NOT_READY",
+      "retry": "refresh"
+    },
+    {
+      "code": "STALE_SESSION",
+      "retry": "refresh"
+    },
+    {
+      "code": "STALE_VIEW",
+      "retry": "refresh"
+    },
+    {
+      "code": "STALE_CURSOR",
+      "retry": "refresh"
+    },
+    {
+      "code": "OVERLOADED",
+      "retry": "backoff"
+    },
+    {
+      "code": "UNAVAILABLE",
+      "retry": "backoff"
+    },
+    {
+      "code": "DEADLINE_EXCEEDED",
+      "retry": "backoff"
+    },
+    {
+      "code": "OUTCOME_UNKNOWN",
+      "retry": "resolve"
+    },
+    {
+      "code": "NO_RECEIPT",
+      "retry": "resolve"
+    },
+    {
+      "code": "HISTORY_UNAVAILABLE",
+      "retry": "operator"
+    },
+    {
+      "code": "INTEGRITY_FAILURE",
+      "retry": "operator"
+    },
+    {
+      "code": "INCOMPATIBLE",
+      "retry": "operator"
+    }
+  ],
+  "reasons": [
+    "SLOT_TAKEN",
+    "POLICY_DENIED",
+    "STATE_CHANGED",
+    "LIMIT_EXCEEDED",
+    "RECIPIENT_UNAVAILABLE",
+    "INSUFFICIENT_FUNDS",
+    "OFFER_CHANGED",
+    "OUT_OF_STOCK",
+    "NO_CAPACITY",
+    "CONTAINER_CLOSED",
+    "BUDGET_EXCEEDED",
+    "CANCELLED"
+  ]
+}

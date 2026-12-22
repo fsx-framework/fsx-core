@@ -1,0 +1,14 @@
+[package]
+name = "fsx-types"
+description = "FSX boundary types: identifiers, checked numbers and outcome codes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# No dependencies: fsx-types imports no other crate.
+
+[lints]
+workspace = true

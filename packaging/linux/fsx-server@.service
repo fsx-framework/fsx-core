@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+# FSX core for one world. The instance name is the
+# world: `systemctl enable --now fsx-server@demo`.
+#
+# Layout: the release is read-only under /opt/fsx, the config and
+# credential profile live in /etc/fsx/<world>/ (credentials/ owned by the
+# fsx account, mode 0700), the world in /var/lib/fsx/<world>/ and local
+# backups in /var/backups/fsx/<world>/. Set storage.path in the config to
+# /var/lib/fsx/<world>/world.sqlite3.
+#
+# Exit status: 0 after a completed drain, 1 for a runtime failure worth a
+# bounded retry, 2 when the operator must change something; the unit does
+# not restart on 2. Stop sends SIGTERM: the core drains for limits.drain_ms
+# (10 s by default) plus 2 s, so TimeoutStopSec leaves a margin above that.
+
+[Unit]
+Description=FSX core (world %i)
+Documentation=file:///opt/fsx/current/docs/installation.md
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=fsx
+Group=fsx
+ExecStart=/opt/fsx/current/bin/fsx-server serve --config /etc/fsx/%i/fsx.toml
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+UMask=0077
+
+# Writable data only; the release and the credentials stay read-only.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fsx/%i
+ReadOnlyPaths=/etc/fsx/%i /opt/fsx
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# The core listens on loopback only (adapter.listen must be loopback).
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitNOFILE=4096
+
+# One JSON object per line on standard error; restrict journal access.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fsx-server-%i
+
+[Install]
+WantedBy=multi-user.target

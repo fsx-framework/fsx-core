@@ -1,0 +1,2 @@
+# Migrations are checksummed: keep their bytes identical on every checkout.
+crates/fsx-storage/migrations/*.sql text eol=lf

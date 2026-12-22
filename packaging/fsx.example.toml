@@ -1,0 +1,335 @@
+# SPDX-License-Identifier: Apache-2.0
+# Example configuration for a small world. docs/configuration.md describes
+# every key. Validate a config with `fsx-server check --config FILE`.
+#
+# Resource tables named character_selector, job_selector, pier_orders,
+# medic_roster, staff_tools, stash_ui, bank_ui, armory_ui and vehicle_ui are
+# policies for resources you write. fsx_selector, fsx_medic and fsx_shop are
+# the shipped examples. Delete the tables you do not use.
+#
+# Configuration never issues money, stock or membership. The offline grant
+# commands do, and record an operator name.
+
+config_version = 1
+world = "demo"
+# Resources that declare their access in fxmanifest.lua are approved with
+# `fsx-server resources sync`, which writes this file. Set it once, then run
+# sync with --apply; restart the core after each apply. A resource is defined
+# here or there, never both. A root key: keep it above the first [table].
+# resource_policy = "resources.approved.toml"
+modules = ["identity", "groups", "economy", "inventory", "shop", "status", "vehicles"]
+
+[storage]
+# Relative paths resolve against this file's directory. Keep the world on
+# local storage outside the package directory.
+path = "data/world.sqlite3"
+reserve_mib = 2048
+
+[adapter]
+listen = "127.0.0.1:32140"
+credential_profile = "demo-local"
+wire_versions = ["1.0"]
+
+# The starter character selector.
+[resources.character_selector]
+requires = ["identity"]
+grants = ["character.select", "character.create", "operation.read", "operation.resolve"]
+
+# Group types. A group's `type` is `job` unless it names one of these. A
+# character holds at most `max_memberships` groups of a type and, where
+# `primary` allows it, one primary group per type; the `job` primary is the
+# job (with duty), the others show in `primaries`.
+[groups.types.job]
+max_memberships = 2
+
+[groups.types.gang]
+max_memberships = 1
+
+# A job is configuration only.
+[groups.medic]
+label = "Emergency Medical Services"
+manager_min_grade = 2
+# A group account in the default kind, viewed, withdrawn from and invoiced for
+# by supervisors (account_min_grade defaults to manager_min_grade); any member
+# deposits.
+account = true
+# Medics start their shift on duty.
+default_duty = true
+
+# A grade is a label or { label, salary, off_duty_pay }: payroll pays the
+# job grade's salary, in minor units, every [economy.payroll] interval, and
+# off duty the grade's off_duty_pay when it has one, else the ratio.
+[groups.medic.grades]
+"0" = { label = "Trainee", salary = "500", off_duty_pay = "100" }
+"1" = { label = "Paramedic", salary = "750" }
+"2" = { label = "Supervisor", salary = "1000" }
+
+# A gang, its own primary beside the job.
+[groups.ballas]
+label = "Ballas"
+manager_min_grade = 2
+type = "gang"
+
+[groups.ballas.grades]
+"0" = "Recruit"
+"1" = "Member"
+"2" = "Shotcaller"
+
+[resources.job_selector]
+requires = ["groups"]
+grants = ["groups.read", "groups.primary", "operation.read", "operation.resolve"]
+
+[resources.pier_orders]
+requires = ["shop"]
+grants = ["shop.read", "shop.buy", "operation.read", "operation.resolve"]
+offers = ["pier.water"]
+
+[resources.medic_roster]
+requires = ["groups"]
+grants = ["groups.read", "groups.manage", "operation.read", "operation.resolve"]
+manage_groups = ["medic"]
+
+# A staff tool (/setjob) manages any character's groups with a reason and
+# pages members, offline ones included. It keeps its own world data (uniforms
+# by group and grade).
+[resources.staff_tools]
+requires = ["groups"]
+grants = ["groups.read", "groups.read_any", "groups.manage_any",
+          "data.read_shared", "data.write_shared", "operation.read", "operation.resolve"]
+
+# The example resources shipped in resources/[fsx_examples]/.
+[resources.fsx_selector]
+requires = ["identity"]
+grants = ["character.select", "character.create", "operation.read", "operation.resolve"]
+
+[resources.fsx_medic]
+requires = ["identity", "groups"]
+grants = ["profile.read", "groups.read", "groups.duty", "groups.primary",
+          "operation.read", "operation.resolve"]
+
+[resources.fsx_shop]
+requires = ["shop"]
+grants = ["profile.read", "shop.read", "shop.buy", "operation.read", "operation.resolve"]
+offers = ["pier.water"]
+
+# Economy and catalog.
+[economy]
+currency = "USD"
+minor_digits = 2
+# Lets `money open` issue opening balances up to 10,000.00 in total.
+# Without it the floor is "0" and nothing can be issued. Payroll from
+# issuance and money.pay draw on the same floor.
+clearing_floor = "-1000000"
+# Account kinds. `balance` and money.balance keep meaning the default kind;
+# the first start records it, and it never changes.
+default_account = "bank"
+
+[economy.accounts.bank]
+label = "Bank"
+transferable = true
+
+# Handed over in person: the resource checks that both players are close.
+[economy.accounts.cash]
+label = "Cash"
+transferable = true
+cash = true
+
+# Every 15 minutes, each selected character's primary grade salary into
+# the bank; a quarter of it off duty.
+[economy.payroll]
+interval_minutes = 15
+off_duty_ratio = 25
+source = "issuance"
+
+[inventory.default_bag]
+slot_limit = 4
+mass_limit_g = 5000
+
+[items.water]
+label = "Water"
+mass_g = 500
+stack_limit = 5
+
+# Item use: drinking a bottle uses it up and quenches 35 points of thirst.
+# Effects need the status module and its statuses.
+[items.water.use]
+consume = 1
+status = { thirst = 35 }
+
+[merchants.pier]
+slot_limit = 4
+mass_limit_g = 5000
+
+[offers."pier.water"]
+version = 4
+merchant = "pier"
+item = "water"
+unit_price = "125"
+currency = "USD"
+max_quantity = 5
+access = "remote"
+
+# Ground drops, written out with their defaults: 20 slots, 100 kg, 30 minutes
+# after the last change, cleared at every start.
+[inventory.drops]
+slot_limit = 20
+mass_limit_g = 100000
+lifetime_minutes = 30
+clear_on_restart = true
+
+# One locker for the whole world at the pier. The core never checks reach:
+# the resource that opens it checks the player's server-side position
+# against this published position and radius.
+[stashes.pier_locker]
+label = "Pier locker"
+slot_limit = 10
+mass_limit_g = 20000
+owner = "shared"
+position = [-1203.5, -2840.25, 12.0]
+radius = 3.0
+
+# One locker per character, created when it first holds an item.
+[stashes.motel_locker]
+label = "Motel locker"
+slot_limit = 8
+mass_limit_g = 15000
+owner = "character"
+
+# stash_ui is the policy name for a locker and ground-item resource you
+# write; no example ships one. Each stash it may open is listed.
+[resources.stash_ui]
+requires = ["inventory"]
+grants = ["inventory.read", "inventory.transfer", "inventory.drop", "inventory.give",
+          "operation.read", "operation.resolve"]
+stashes = ["pier_locker", "motel_locker"]
+
+# bank_ui is the policy name for a banking, billing or job-pay resource you
+# write; no example ships one. money.pay issues money only within its
+# budgets (minor units per rolling hour and per call).
+[resources.bank_ui]
+requires = ["economy"]
+grants = ["money.read", "money.transfer", "money.move", "money.pay", "money.charge",
+          "invoice.send", "invoice.pay", "operation.read", "operation.resolve"]
+budgets = { pay_per_hour = "100000", pay_per_call = "5000" }
+
+# Needs that decay while the character is selected, in whole points per hour
+# (values are kept in thousandths).
+[status.hunger]
+label = "Hunger"
+max = 100
+decay_per_hour = 10
+
+[status.thirst]
+label = "Thirst"
+max = 100
+decay_per_hour = 15
+
+# Character profiles and public numbers. With required = false, a character
+# may be created with only a display name and complete its profile later
+# (character.setProfile).
+[identity.profile]
+required = false
+min_age = 18
+max_age = 100
+
+[identity.numbers.citizen]
+pattern = "AAA#####"
+
+[identity.numbers.phone]
+pattern = "555-####"
+
+[identity.numbers.account]
+pattern = "FSX#########"
+
+# More generated identity, for police and crime scripts. A blood type is not a
+# number: keep it in the assigning resource's data store.
+[identity.numbers.fingerprint]
+pattern = "FP##AA####AA"
+
+[identity.numbers.wallet]
+pattern = "WLT#########"
+
+[identity.numbers.serial]
+pattern = "SN########"
+
+# A starter grant for new characters, issued in the creation transaction
+# (reason `starter`). Off in the example. Uncomment to give every new
+# character two water.
+# [identity.starter]
+# items = { water = 2 }
+
+# Staff roles: each member's FiveM identifiers. The adapter adds the ACE
+# principal fsx.staff.<role>. A role may not ban a peer or a superior (rank).
+# [staff.admin]
+# identifiers = ["license:<40 hex digits>"]
+# rank = 100
+
+# Unique items: every unit an instance with its own metadata (at most 1 KiB of
+# JSON). An ID card, and a pistol that is a weapon loading 9 mm rounds. A
+# unique item needs stack_limit = 1, and no shop sells one: resources grant
+# them within their budgets below.
+[items.id_card]
+label = "ID card"
+mass_g = 10
+stack_limit = 1
+unique = true
+
+[items.ammo_9mm]
+label = "9 mm rounds"
+mass_g = 10
+stack_limit = 50
+
+[items.weapon_pistol]
+label = "Pistol"
+mass_g = 900
+stack_limit = 1
+unique = true
+
+[items.weapon_pistol.weapon]
+hash = "WEAPON_PISTOL"
+ammo_item = "ammo_9mm"
+
+# Equipping is the armory's job: the inventory screen asks armory_ui to
+# perform the use, which calls inventory.use itself. Nothing is used up.
+[items.weapon_pistol.use]
+consume = 0
+handler = "armory_ui"
+
+# armory_ui is the policy name for a licensing and armory resource you
+# write; no example ships one. It issues ID cards, pistols and rounds
+# within hourly budgets, confiscates and edits metadata (a serial, the
+# rounds loaded, components, durability).
+[resources.armory_ui]
+requires = ["inventory"]
+grants = ["inventory.read", "inventory.use", "inventory.grant", "inventory.take",
+          "inventory.metadata", "operation.read", "operation.resolve"]
+budgets = { grant_items_per_hour = { id_card = 20, weapon_pistol = 10, ammo_9mm = 500 } }
+
+# Vehicles. Plates such as "AB12 CDE"; vehicles stored at the pier garage by
+# default; trunks and gloveboxes sized by storage class.
+[vehicles]
+plate_pattern = "AA## AAA"
+garages = ["pier", "legion"]
+
+[vehicles.storage.default]
+trunk_slots = 10
+trunk_mass_g = 40000
+glovebox_slots = 4
+glovebox_mass_g = 2000
+
+[vehicles.storage.van]
+trunk_slots = 30
+trunk_mass_g = 200000
+glovebox_slots = 4
+glovebox_mass_g = 2000
+
+# vehicle_ui is the policy name for a dealership and garage resource you
+# write; no example ships one. It registers adders and speedos within its
+# budget, stores, updates, sells and shares keys; vehicle.store_any lets it
+# impound any vehicle. Trunks and gloveboxes go through inventory.transfer.
+[resources.vehicle_ui]
+requires = ["vehicles", "inventory"]
+grants = ["vehicle.read", "vehicle.register", "vehicle.store", "vehicle.store_any",
+          "vehicle.update", "vehicle.transfer", "vehicle.keys", "inventory.read",
+          "inventory.transfer", "operation.read", "operation.resolve"]
+budgets = { vehicles_per_hour = { adder = 5, speedo = 5 } }

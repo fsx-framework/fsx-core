@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# A verified backup of world %i every 10 minutes (at most 15 minutes of exposure on host loss). `fsx-server status` warns
+# with backup_old when the newest backup is older than 15 minutes.
+
+[Unit]
+Description=FSX backup every 10 minutes (world %i)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
