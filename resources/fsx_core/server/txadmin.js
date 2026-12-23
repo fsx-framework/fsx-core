@@ -7,8 +7,8 @@
  * cannot send them):
  *
  * - `txAdmin:events:announcement` `{ author, message }`: a toast to every
- *   player through fsx_ui, when fsx_ui runs (txAdmin shows its own banner
- *   otherwise).
+ *   player through the presentation resource (`fsx_presentation`), when it
+ *   has a `toast` export.
  * - `txAdmin:events:scheduledRestart` `{ secondsRemaining,
  *   translatedMessage? }`: a warning toast to every player and a `staff`
  *   log entry.
@@ -42,8 +42,8 @@
 
   /**
    * deps: `toast(src, { text, title, kind, duration })` (returns false
-   * without fsx_ui), `players()` joined sources, `close(text)` refuses new
-   * connections, `save(cb(saved, failed))` saves every ready session,
+   * when none can be shown), `players()` joined sources, `close(text)`
+   * refuses new connections, `save(cb(saved, failed))` saves every ready session,
    * `emit(event, payload)` to FSX.on handlers, `log(category, title,
    * fields)`, `mark(event, fields)`.
    */

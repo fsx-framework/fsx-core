@@ -193,7 +193,7 @@ The defaults suit most servers. Change them only for a measured reason.
 
 | ConVar | Default | Description |
 |---|---|---|
-| `fsx_presentation` | `fsx_text` | Resource that shows text to players |
+| `fsx_presentation` | `fsx_text` | Resource that shows text to players. With a `toast` export it also shows txAdmin's messages. |
 | `fsx_locale` | `en` | Language of `FSX.locale`. Use `setr`. |
 | `fsx_log_webhook_<category>` | none | Discord webhook for `money`, `moderation`, `items`, `vehicles` or `staff` |
 | `fsx_gate_duplicate` | `0` | `1` refuses a second login of the same account |

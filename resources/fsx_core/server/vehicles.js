@@ -61,9 +61,12 @@ const natives = {
     const p = E.point(c);
     return p ? { ...p, heading: Number(call('GetEntityHeading', e)) || 0 } : null;
   },
+  driver: (e) => Number(call('GetPedInVehicleSeat', e, -1)) || 0,
   warp: (src, e) => {
     const ped = call('GetPlayerPed', String(src));
-    if (ped) call('TaskWarpPedIntoVehicle', ped, e, -1);
+    if (!ped || Number(call('GetEntityHealth', ped)) <= 0) return false;
+    call('TaskWarpPedIntoVehicle', ped, e, -1);
+    return true;
   },
 };
 

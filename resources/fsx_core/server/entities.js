@@ -35,6 +35,9 @@
   /** How long spawn waits for an owner before sending the props anyway. */
   const OWNER_WAIT_MS = 5000;
   const OWNER_POLL_MS = 100;
+  /** How long spawn asks for the driver's seat, and how often. */
+  const SEAT_WAIT_MS = 10000;
+  const SEAT_POLL_MS = 250;
   const TRACK_MS = 5000;
   const RESPAWN_LIMIT = 3;
   const RESPAWN_WINDOW_MS = 60000;
@@ -122,7 +125,8 @@
    *   `exists(e)`, `netId(e)`, `remove(e)`, `plate(e, text)`, `owner(e)`
    *   (the owning player's source, or -1), `bucket(e, n)`, `persist(e)`,
    *   `state(e, key, value)` (replicated), `position(e)` -> `{ x, y, z,
-   *   heading }` or null, `warp(source, e)`;
+   *   heading }` or null, `driver(e)` (the ped in the driver's seat, or 0),
+   *   `warp(source, e)` (false without a living ped);
    * - `get(who, vehicleId, cb)`: vehicle.get as that resource;
    * - `setStored(who, actor, input, operationId, cb)`: vehicle.setStored;
    * - `sourceOf(actor)`: the player of a current handle, or null;
@@ -161,6 +165,21 @@
           return;
         }
         d.timers.setTimeout(attempt, OWNER_POLL_MS);
+      };
+      attempt();
+    }
+
+    /**
+     * Seat player `src` as the driver. The player's game drops the task
+     * while it does not have the vehicle yet, so ask until someone sits
+     * there, the player or the vehicle is gone, or the time is up.
+     */
+    function seat(src, link) {
+      const started = d.now();
+      const attempt = () => {
+        if (index.vehicle(link.vehicleId) !== link || !d.natives.exists(link.entity)) return;
+        if (d.natives.driver(link.entity) !== 0 || !d.natives.warp(src, link.entity)) return;
+        if (d.now() - started < SEAT_WAIT_MS) d.timers.setTimeout(attempt, SEAT_POLL_MS);
       };
       attempt();
     }
@@ -249,7 +268,7 @@
         const finish = (receipt) => {
           if (input.warp) {
             const src = d.sourceOf(input.actor);
-            if (src !== null) d.natives.warp(src, link.entity);
+            if (src !== null) seat(src, link);
           }
           sendProps(link);
           d.emit('vehicle.spawned', { ...publicLink(link), resource: who.name, respawned: false });
@@ -425,7 +444,7 @@
   }
 
   const api = Object.freeze({
-    createIndex, createSpawner, point, BAG_ID, BAG_PROPS, TRACK_MS, RESPAWN_LIMIT, RESPAWN_WINDOW_MS, OWNER_WAIT_MS, ID,
+    createIndex, createSpawner, point, BAG_ID, BAG_PROPS, TRACK_MS, RESPAWN_LIMIT, RESPAWN_WINDOW_MS, OWNER_WAIT_MS, SEAT_WAIT_MS, ID,
   });
   if (typeof module === 'object' && module && module.exports) module.exports = api;
   root.FSXEntities = api;

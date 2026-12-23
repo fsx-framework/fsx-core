@@ -34,7 +34,7 @@
  *   connection the gate admitted while `fsx_queue` is on; its ConVars are
  *   read once, at start.
  * - txAdmin's announcement, scheduled restart and shutdown events
- *   (server/txadmin.js) become fsx_ui toasts, a lockdown and a session
+ *   (server/txadmin.js) become notifications, a lockdown and a session
  *   save.
  * - A native this server build lacks turns its feature off.
  *
@@ -420,11 +420,12 @@ function saveSessions(cb) {
 }
 
 const txadmin = FSXTxAdmin.create({
+  // Through the presentation resource, when it has a `toast` export.
   toast: (src, t) => {
-    if (!resourceState || resourceState('fsx_ui') !== 'started') return false;
+    const name = GetConvar('fsx_presentation', 'fsx_text');
+    if (!resourceState || !/^[A-Za-z0-9_-]{1,64}$/.test(name) || resourceState(name) !== 'started') return false;
     try {
-      globalThis.exports.fsx_ui.toast(src, t);
-      return true;
+      return globalThis.exports[name].toast(src, t) === true;
     } catch {
       return false;
     }
