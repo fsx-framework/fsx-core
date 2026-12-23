@@ -4,6 +4,15 @@
   <a href="https://discord.gg/6qzN7UUNaG"><img src="https://img.shields.io/badge/Join_our_Discord-CB0219?style=for-the-badge&logo=discord&logoColor=white&labelColor=000000" height="36" alt="Join our Discord"></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/fsx-framework/fsx-core/releases/latest"><img src="https://img.shields.io/github/v/release/fsx-framework/fsx-core?style=flat-square&labelColor=000000&color=CB0219&label=Release" alt="Latest release"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89+-CB0219?style=flat-square&labelColor=000000&logo=rust&logoColor=white" alt="Rust: 1.89+"></a>
+  <a href="https://docs.fivem.net/docs/"><img src="https://img.shields.io/badge/FiveM-cerulean-F40552?style=flat-square&labelColor=000000&logo=fivem&logoColor=white" alt="FiveM: cerulean"></a>
+  <a href="docs/scripting.md"><img src="https://img.shields.io/badge/Lua-5.4-2C2D72?style=flat-square&labelColor=000000&logo=lua&logoColor=white" alt="Lua: 5.4"></a>
+  <a href="docs/installation.md"><img src="https://img.shields.io/badge/Platform-Windows_%7C_Linux-555555?style=flat-square&labelColor=000000" alt="Platform: Windows and Linux"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-GPL--3.0-555555?style=flat-square&labelColor=000000" alt="License: GPL-3.0"></a>
+</p>
+
 # FSX Core
 
 FSX (Foundation Systems eXtended) is a server framework for FiveM roleplay servers. FSX Core keeps the state that matters, such as characters, money, items, groups and vehicles, in a Rust service that runs beside FXServer. Resources reach it through a Lua SDK.
