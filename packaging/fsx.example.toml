@@ -64,6 +64,17 @@ default_duty = true
 "1" = { label = "Paramedic", salary = "750" }
 "2" = { label = "Supervisor", salary = "1000" }
 
+[groups.police]
+label = "Police"
+manager_min_grade = 2
+account = true
+default_duty = true
+
+[groups.police.grades]
+"0" = { label = "Cadet", salary = "500", off_duty_pay = "100" }
+"1" = { label = "Officer", salary = "750" }
+"2" = { label = "Chief", salary = "1000" }
+
 # A gang, its own primary beside the job.
 [groups.ballas]
 label = "Ballas"
