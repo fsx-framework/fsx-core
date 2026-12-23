@@ -2,6 +2,13 @@
 
 FSX Core follows [semantic versioning](https://semver.org).
 
+## 1.0.1
+
+- **Vehicles:** spawning and despawning a vehicle works without options. `warp` keeps trying for ten seconds, until the player sits in the vehicle.
+- **Routing buckets:** calls accept an empty options table.
+- **txAdmin:** announcements, restart warnings and shutdown messages show through the resource named in `fsx_presentation`.
+- **Example configuration:** a police group.
+
 ## 1.0.0
 
 First release.
