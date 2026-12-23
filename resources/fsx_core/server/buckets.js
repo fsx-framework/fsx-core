@@ -64,6 +64,7 @@
 
     function configure(bucket, options) {
       if (options === undefined || options === null) return null;
+      if (Array.isArray(options) && options.length === 0) return null; // an empty Lua table
       if (typeof options !== 'object' || Array.isArray(options)) return err('INVALID_ARGUMENT', 'options must be a table', 'fix');
       const { lockdown: mode, population } = options;
       if (mode !== undefined && mode !== null && !MODES.includes(mode)) {

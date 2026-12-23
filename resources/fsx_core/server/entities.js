@@ -49,6 +49,13 @@
   const invalid = (message) => err('INVALID_ARGUMENT', message, 'fix');
   const finite = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;
 
+  /** Options as an object; an empty Lua table arrives as `[]`. Null when they are not a table. */
+  function table(options) {
+    if (options === undefined || options === null) return {};
+    if (Array.isArray(options)) return options.length === 0 ? {} : null;
+    return typeof options === 'object' ? options : null;
+  }
+
   /** `{ x, y, z }` from an object or `[x, y, z]`, or null. */
   function point(c) {
     if (Array.isArray(c)) c = { x: c[0], y: c[1], z: c[2] };
@@ -218,8 +225,8 @@
       if (!at) return { error: invalid('coords must be { x, y, z } in metres') };
       const h = heading === undefined || heading === null ? 0 : Number(heading);
       if (!Number.isFinite(h)) return { error: invalid('heading must be a number') };
-      const o = options === undefined || options === null ? {} : options;
-      if (typeof o !== 'object' || Array.isArray(o)) return { error: invalid('options must be a table') };
+      const o = table(options);
+      if (!o) return { error: invalid('options must be a table') };
       const type = o.type === undefined || o.type === null ? 'automobile' : o.type;
       if (!TYPES.has(type)) return { error: invalid(`type must be one of ${[...TYPES].join(', ')}`) };
       const bucket = o.bucket === undefined || o.bucket === null ? null : o.bucket;
@@ -306,8 +313,8 @@
     function despawn(who, ref, options, cb) {
       const link = index.resolve(ref);
       if (!link) return err('INVALID_ARGUMENT', 'that is not a spawned registered vehicle', 'refresh');
-      const o = options === undefined || options === null ? {} : options;
-      if (typeof o !== 'object' || Array.isArray(o)) return invalid('options must be a table');
+      const o = table(options);
+      if (!o) return invalid('options must be a table');
       if (busy.has(link.vehicleId)) return err('NOT_READY', 'that vehicle is being spawned or despawned', 'refresh');
       if (o.store === undefined || o.store === null || o.store === false) {
         destroy(link, 'despawned');
