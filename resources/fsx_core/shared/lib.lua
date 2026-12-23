@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- fsx_lib: small pure-Lua utilities for any FSX resource,
+-- FSX.lib: small pure-Lua utilities for any FSX resource,
 -- server or client. Load it like the SDK:
 --   shared_script '@fsx_core/shared/lib.lua'
 -- It defines FSX.lib and nothing else: table, string and math helpers,

@@ -15,7 +15,7 @@ dependency '/onesync'
 files {
     'client/sdk.lua',
     'client/lib.lua',
-    -- fsx_lib: pure-Lua utilities for server and client.
+    -- FSX.lib: pure-Lua utilities for server and client.
     'shared/lib.lua',
 }
 server_scripts {

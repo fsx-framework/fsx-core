@@ -20,7 +20,7 @@
  *   `server.shutdown` reaches every resource through FSX.on so packages
  *   save their own state, and a toast tells players. Saving once is
  *   enough: a second shutdown event saves nothing again.
- * - `txAdmin:events:healedPlayer` is fsx_medical's, not handled here.
+ * - `txAdmin:events:healedPlayer` is not handled here: it is for a medical resource.
  *
  * Scripts of one resource share a global scope, so everything here stays
  * inside one function scope.
