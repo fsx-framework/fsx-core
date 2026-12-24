@@ -367,7 +367,7 @@ pub enum Response {
         /// The account's redacted reference, if the storage makes one.
         account_ref: Option<String>,
         /// The account's character slots.
-        slots: u32,
+        slots: crate::admin::AccountSlots,
     },
     Characters(Vec<CharacterSummary>),
     /// A loading generation's full snapshot at revision 1.

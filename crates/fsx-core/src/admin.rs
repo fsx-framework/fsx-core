@@ -14,13 +14,21 @@ use crate::identity::{BanView, DataEntry};
 use crate::outcome::{Answer, Fault, Refusal};
 use crate::storage::Scope;
 use fsx_domain::admin::{
-    BanAny, ChangeLicense, DEFAULT_SLOTS, ForceDelete, LicenseId, LicenseRecord, LicenseStatus,
-    Rename, SetSlots, TokenHash,
+    BanAny, ChangeLicense, ForceDelete, LicenseId, LicenseRecord, LicenseStatus, Rename, SetSlots,
+    Slots, TokenHash,
 };
 use fsx_domain::data::{DataKey, Namespace};
 use fsx_domain::moderation::BanId;
 use fsx_types::{AccountId, CharacterId, EraId, ErrorCode};
 use serde_json::{Value, json};
+
+/// The character slots of an account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccountSlots {
+    pub slots: Slots,
+    /// Set for this account alone, not the number of every account.
+    pub own: bool,
+}
 
 /// An event of the `identity` frame, delivered after its commit:
 /// `license.changed` to resources holding `licenses.read`;
@@ -149,10 +157,13 @@ pub trait AdminStorage {
         Ok(false)
     }
 
-    /// The account's number of character slots.
-    fn account_slots(&mut self, account: &AccountId) -> Result<u32, Fault> {
+    /// The account's character slots.
+    fn account_slots(&mut self, account: &AccountId) -> Result<AccountSlots, Fault> {
         let _ = account;
-        Ok(DEFAULT_SLOTS)
+        Ok(AccountSlots {
+            slots: Slots::default(),
+            own: false,
+        })
     }
 
     /// The character's configured licences, by ID; refused when no licence

@@ -22,14 +22,14 @@ use crate::identity::{SqliteStorage, commit, find, integrity, outside_era, recei
 use crate::identity_ext::moderation::{BanRow, account_rank, ban_from_row};
 use crate::tx::Transaction;
 use fsx_core::admin::{
-    AdminStorage, Authority, BanSubject, IdentityEvent, LicenseHolder, LicenseView,
+    AccountSlots, AdminStorage, Authority, BanSubject, IdentityEvent, LicenseHolder, LicenseView,
 };
 use fsx_core::identity::{BanView, DataEntry};
 use fsx_core::outcome::{Answer, Fault, Refusal, Status};
 use fsx_core::storage::Scope;
 use fsx_domain::admin::{
-    BAN_ANY_VERSION, BanAny, ChangeLicense, DEFAULT_SLOTS, ForceDelete, LicenseId, MAX_TOKENS,
-    Rename, SetSlots, TokenHash,
+    BAN_ANY_VERSION, BanAny, ChangeLicense, ForceDelete, LicenseId, MAX_TOKENS, Rename, SetSlots,
+    Slots, TokenHash,
 };
 use fsx_domain::data::{DataKey, Namespace, SetAccountData};
 use fsx_domain::moderation::{BanId, may_ban};
@@ -114,16 +114,23 @@ fn unsupported() -> Refusal {
     Refusal::new(ErrorCode::Unsupported, "no licence is configured")
 }
 
-/// The number of character slots of `account`: its override, or 4.
-pub(crate) fn slot_limit(conn: &Connection, account: &str) -> rusqlite::Result<u32> {
-    Ok(conn
-        .query_row_cached(
-            "SELECT slots FROM account_slots WHERE account_id = ?1",
-            [account],
-            |r| r.get::<_, u32>(0),
-        )
-        .optional()?
-        .unwrap_or(DEFAULT_SLOTS))
+/// The number of character slots set for `account` alone, if any.
+fn own_slots(conn: &Connection, account: &str) -> rusqlite::Result<Option<u32>> {
+    conn.query_row_cached(
+        "SELECT slots FROM account_slots WHERE account_id = ?1",
+        [account],
+        |r| r.get::<_, u32>(0),
+    )
+    .optional()
+}
+
+/// The number of character slots of `account`: its own, or `everyone`.
+pub(crate) fn slot_limit(
+    conn: &Connection,
+    account: &str,
+    everyone: Slots,
+) -> rusqlite::Result<u32> {
+    Ok(own_slots(conn, account)?.unwrap_or(everyone.get()))
 }
 
 /// `character.create` into a slot above the account's own number.
@@ -411,8 +418,16 @@ impl AdminStorage for SqliteStorage {
         Ok(changed == 1)
     }
 
-    fn account_slots(&mut self, account: &AccountId) -> Result<u32, Fault> {
-        slot_limit(&self.conn, account.as_str()).map_err(integrity)
+    fn account_slots(&mut self, account: &AccountId) -> Result<AccountSlots, Fault> {
+        let own = own_slots(&self.conn, account.as_str()).map_err(integrity)?;
+        let slots = match own {
+            Some(n) => Slots::new(n).map_err(|_| bad("account slots"))?,
+            None => self.identity_ext.character_slots,
+        };
+        Ok(AccountSlots {
+            slots,
+            own: own.is_some(),
+        })
     }
 
     fn licenses(

@@ -8,11 +8,9 @@
 use fsx_types::ReceiptReason;
 use std::fmt;
 
-/// Character slots of an account without an override.
-pub const DEFAULT_SLOTS: u32 = 4;
-/// Most character slots any account may have: the hard cap of a
-/// per-account override. A slot number is valid up to it; the account's own
-/// number decides at creation.
+/// Most character slots any account may have: the hard cap of
+/// `identity.character_slots` and of a per-account override. A slot
+/// number is valid up to it; the account's own number decides at creation.
 pub const MAX_SLOTS: u32 = 16;
 pub const MAX_NAME_CHARS: usize = 48;
 pub const MAX_NAME_BYTES: usize = 192;

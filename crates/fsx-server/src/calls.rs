@@ -446,8 +446,9 @@ pub fn response_value(r: Response) -> Result<serde_json::Value, Refusal> {
             slots,
         } => {
             // The redacted account reference and the account's character
-            // slots.
-            let mut v = json!({"sessionId": session.as_str(), "generation": generation.get(), "slots": slots});
+            // slots; `ownSlots` for a number set for this account alone.
+            let mut v = json!({"sessionId": session.as_str(), "generation": generation.get(),
+                "slots": slots.slots.get(), "ownSlots": slots.own});
             if let Some(r) = account_ref {
                 v["accountRef"] = r.into();
             }

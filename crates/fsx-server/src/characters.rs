@@ -45,7 +45,7 @@ fn list(cfg: &Config, account: Option<&str>) -> Result<Value, Failure> {
     }
     let conn = fsx_storage::open(db, Access::ReadOnly)?;
     fsx_storage::identify(&conn, &cfg.world)?;
-    let mut rows = fsx_storage::characters::list(&conn)?;
+    let mut rows = fsx_storage::characters::list(&conn, cfg.identity.settings.character_slots)?;
     if let Some(a) = account {
         rows.retain(|c| c.account_id == a);
     }

@@ -77,6 +77,7 @@ grants = ["moderation.read", "inventory.read", "session.write", "operation.read"
 
 | Key | Default | Description |
 |---|---|---|
+| `identity.character_slots` | `16` | Characters each player can have, 1–16. A character script can set a lower number itself. |
 | `identity.profile.required` | `false` | Require a full profile to create a character |
 | `identity.profile.min_age`, `max_age` | `18`, `100` | Age limits |
 | `identity.numbers.<kind>.pattern` | none | A public number for each character, 8–16 characters: `#` a digit, `A` a capital letter. Up to 6 kinds, for example `citizen`, `phone`, `account`. |

@@ -24,9 +24,7 @@ pub const MAX_LICENSES: usize = 32;
 pub const MAX_EXPIRY_DAYS: u32 = 3_650;
 /// The longest suspension from now: one year in milliseconds.
 pub const MAX_SUSPEND_MS: i64 = 366 * 86_400_000;
-/// The default number of character slots per account.
-pub const DEFAULT_SLOTS: u32 = crate::identity::DEFAULT_SLOTS;
-/// The hard cap of a per-account slot override.
+/// The hard cap of `identity.character_slots` and of a per-account override.
 pub const SLOT_CAP: u32 = crate::identity::MAX_SLOTS;
 /// Token digests a connection may present and an account keeps.
 pub const MAX_TOKENS: usize = 16;
@@ -264,9 +262,17 @@ pub fn suspension_in_range(until_ms: i64, now_ms: i64) -> bool {
     until_ms > now_ms && until_ms <= now_ms.saturating_add(MAX_SUSPEND_MS)
 }
 
-/// A per-account number of character slots: 1 to [`SLOT_CAP`].
+/// A number of character slots, for every account or for one: 1 to
+/// [`SLOT_CAP`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slots(u32);
+
+/// Without a configured number a character script decides: the hard cap.
+impl Default for Slots {
+    fn default() -> Slots {
+        Slots(SLOT_CAP)
+    }
+}
 
 impl Slots {
     pub fn new(n: u32) -> Result<Slots, InputError> {

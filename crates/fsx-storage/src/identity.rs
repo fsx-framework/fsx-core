@@ -372,6 +372,7 @@ impl Storage for SqliteStorage {
             .map(|_| self.identity_entropy.draw())
             .collect();
         let low = self.low_space();
+        let everyone = self.identity_ext.character_slots;
         let tx = match self.begin()? {
             Ok(tx) => tx,
             Err(r) => return Ok(Err(r)),
@@ -405,7 +406,9 @@ impl Storage for SqliteStorage {
                 "character.create without a bound account".into(),
             ));
         }
-        if input.slot.get() > crate::identity_admin::slot_limit(&tx, account).map_err(integrity)? {
+        if input.slot.get()
+            > crate::identity_admin::slot_limit(&tx, account, everyone).map_err(integrity)?
+        {
             return Ok(Err(crate::identity_admin::beyond_slots()));
         }
         let used: Vec<Slot> = {

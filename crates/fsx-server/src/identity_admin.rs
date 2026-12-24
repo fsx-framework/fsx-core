@@ -695,6 +695,7 @@ pub fn accounts_cli(args: &[String]) -> Result<serde_json::Value, Failure> {
                 &mut conn,
                 &account,
                 slots,
+                cfg.identity.settings.character_slots,
                 &reason,
                 &op,
                 unix_now_ms(),

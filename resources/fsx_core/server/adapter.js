@@ -176,6 +176,7 @@ function newRecord(license) {
     // The account's redacted reference and slots, from the bind.
     accountRef: null,
     slots: null,
+    ownSlots: false,
     view: null,
     rev: null, // BigInt revision of `view`
     repair: null, // the view's outstanding repair, see view.js
@@ -299,6 +300,7 @@ function sendBind(src, record) {
       record.generation = r.value.generation;
       record.accountRef = typeof r.value.accountRef === 'string' ? r.value.accountRef : null;
       record.slots = Number.isInteger(r.value.slots) ? r.value.slots : null;
+      record.ownSlots = r.value.ownSlots === true;
       bySession.set(record.sessionId, src);
       mark('bind', { source: src, ok: true, generation: record.generation });
       notify('bound', src, record);
@@ -935,6 +937,11 @@ const api = {
   fsxAccountSlots(source) {
     const record = players.get(finalSource(source));
     return record && record.state !== 'closed' && Number.isInteger(record.slots) ? record.slots : null;
+  },
+  /** Whether those slots were set for this account alone. Local; needs no grant. */
+  fsxAccountSlotsOwn(source) {
+    const record = players.get(finalSource(source));
+    return Boolean(record && record.state !== 'closed' && record.ownSlots);
   },
   /** A ready character handle for a player, or null. Local. */
   fsxActor(source) {
