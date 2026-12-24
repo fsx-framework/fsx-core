@@ -235,6 +235,11 @@ label = "Thirst"
 max = 100
 decay_per_hour = 15
 
+# Characters each player can have, 1 to 16. Without it, up to 16, or the
+# number your character script sets.
+# [identity]
+# character_slots = 4
+
 # Character profiles and public numbers. With required = false, a character
 # may be created with only a display name and complete its profile later
 # (character.setProfile).

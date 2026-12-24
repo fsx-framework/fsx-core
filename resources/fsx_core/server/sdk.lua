@@ -147,9 +147,11 @@ end
 
 --- The account's character slots (1-16) as of this player's bind, or nil for
 --- a player not bound. Local; no grant. A select screen shows this many
---- slots; a change applies from the next connection.
+--- slots; a change applies from the next connection. The second value is
+--- true when the number was set for this account alone, and false when it is
+--- the one of everybody (`identity.character_slots`).
 function FSX.accountSlots(source)
-    return core:fsxAccountSlots(source)
+    return core:fsxAccountSlots(source), core:fsxAccountSlotsOwn(source)
 end
 
 --- A ready character handle for a player, or nil. Local.

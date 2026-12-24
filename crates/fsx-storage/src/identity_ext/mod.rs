@@ -60,6 +60,8 @@ pub struct Settings {
     /// Profile age and whether a character may be created without one.
     pub profile_age: fsx_domain::profile::AgeRule,
     pub profile_required: bool,
+    /// `identity.character_slots`, for accounts without a number of their own.
+    pub character_slots: fsx_domain::admin::Slots,
     /// `[identity.numbers.<kind>]`, ordered by kind.
     pub numbers: Vec<(NumberKind, NumberPattern)>,
     pub starter: Starter,
@@ -1040,7 +1042,10 @@ impl IdentityStorage for SqliteStorage {
         if !account_exists {
             return Err(bad("creating account"));
         }
-        if input.slot.get() > crate::identity_admin::slot_limit(&tx, account).map_err(integrity)? {
+        if input.slot.get()
+            > crate::identity_admin::slot_limit(&tx, account, settings.character_slots)
+                .map_err(integrity)?
+        {
             return Ok(Err(crate::identity_admin::beyond_slots()));
         }
         let used: Vec<Slot> = {

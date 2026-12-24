@@ -8,6 +8,7 @@ use crate::{Failure, USAGE, flag, load, operator, unix_now_ms};
 use fsx_core::executor::{At, Command, IdentityCommand};
 use fsx_core::identity::BanFilter;
 use fsx_core::outcome::Refusal;
+use fsx_domain::admin::Slots;
 use fsx_domain::containers::{Bucket, Centimetres, Position};
 use fsx_domain::data::{DataKey, DataValue, DataVersion, Namespace, PAGE};
 use fsx_domain::identity::{CreateCharacter, DisplayName, Slot};
@@ -32,6 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RawIdentity {
+    #[serde(default)]
+    pub character_slots: Option<u32>,
     #[serde(default)]
     pub profile: Option<RawProfile>,
     #[serde(default)]
@@ -76,6 +79,8 @@ pub struct RawStaff {
 /// Effective validated identity config.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct IdentityConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_slots: Option<u32>,
     pub profile_required: bool,
     pub min_age: u32,
     pub max_age: u32,
@@ -93,7 +98,8 @@ pub struct IdentityConfig {
 
 impl IdentityConfig {
     pub fn is_default(&self) -> bool {
-        !self.profile_required
+        self.character_slots.is_none()
+            && !self.profile_required
             && self.min_age == DEFAULT_MIN_AGE
             && self.max_age == DEFAULT_MAX_AGE
             && self.numbers.is_empty()
@@ -111,6 +117,11 @@ pub fn config(
     money: &crate::money_ext::MoneyConfig,
 ) -> Result<IdentityConfig, ConfigError> {
     let raw = raw_id.unwrap_or_default();
+    let character_slots = match raw.character_slots {
+        None => Slots::default(),
+        Some(n) => Slots::new(n)
+            .map_err(|_| ConfigError("identity.character_slots must be from 1 to 16".into()))?,
+    };
     let prof = raw.profile.unwrap_or_default();
     let min_age = prof.min_age.unwrap_or(DEFAULT_MIN_AGE);
     let max_age = prof.max_age.unwrap_or(DEFAULT_MAX_AGE);
@@ -235,6 +246,7 @@ pub fn config(
     }
 
     Ok(IdentityConfig {
+        character_slots: raw.character_slots,
         profile_required: prof.required,
         min_age: age_rule.min(),
         max_age: age_rule.max(),
@@ -245,6 +257,7 @@ pub fn config(
         settings: Settings {
             profile_age: age_rule,
             profile_required: prof.required,
+            character_slots,
             numbers: number_defs,
             starter: Starter {
                 items: starter_items,
@@ -918,6 +931,7 @@ pub fn restore_cli(cfg: &Config, flags: &[String]) -> Result<serde_json::Value, 
     let restored = fsx_storage::identity_ext::restore_character(
         &mut conn,
         &character,
+        cfg.identity.settings.character_slots,
         &op,
         unix_now_ms() / 1000,
     )?;

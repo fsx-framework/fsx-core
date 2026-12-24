@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Example character selector, using only the public SDK. Players type in the game chat or F8:
 --   /chars                    list your characters
---   /char_new <slot> <name>   create a character in slot 1-4
+--   /char_new <slot> <name>   create a character in a slot, from 1
 --   /char_play <slot>         play the character in that slot
 --   /char_logout              back to character selection
 -- Replies go through the presentation resource (`fsx_text` by default).

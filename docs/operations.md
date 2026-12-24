@@ -40,7 +40,7 @@ All take `--config FILE`, except `help` and `version`. Commands marked **stopped
 | `resources sync --resources DIR [--apply] [--only NAME] [--prune]` | Review and approve the access that resources declare |
 | `characters list [--account ID]` | Characters with their IDs |
 | `characters restore`, `rename`, `delete` | Character administration (**stopped**) |
-| `accounts slots --account ID --slots N` | Set an account's character slots (**stopped**) |
+| `accounts slots --account ID --slots N` | Set the character slots of one account, 1–16 (**stopped**) |
 | `bans list [--active]` | List bans |
 | `bans add`, `bans remove` | Ban or unban an account (**stopped**) |
 | `groups grant` | Add a character to a group (**stopped**) |

@@ -679,8 +679,10 @@ function FSX.accountRef(source) end
 --- The account's character slots (1-16) as of this player's bind, or nil for
 --- a player not bound. Local; no grant. A change applies from the next
 --- connection.
+--- The second value is true when the number was set for this account alone.
 ---@param source integer
----@return integer?
+---@return integer? slots
+---@return boolean own
 function FSX.accountSlots(source) end
 
 --- A copied field, or the default view, of a ready player. Local. Each

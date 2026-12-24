@@ -60,7 +60,7 @@ pub const CHECKS: &[(&str, &str)] = &[
         "SELECT c.character_id FROM characters c \
          WHERE c.status = 'active' \
          AND c.slot > coalesce((SELECT s.slots FROM account_slots s \
-           WHERE s.account_id = c.account_id), 4)",
+           WHERE s.account_id = c.account_id), 16)",
     ),
     (
         "adminChangesHaveCommittedReceipts",

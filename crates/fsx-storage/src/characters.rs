@@ -35,8 +35,12 @@ pub fn unknown(who: &str) -> String {
     )
 }
 
-/// Every character of the world, oldest first, then by ID. Read-only.
-pub fn list(conn: &Connection) -> Result<Vec<CharacterRow>, StorageError> {
+/// Every character of the world, oldest first, then by ID; `everyone` is
+/// the number of slots of an account without its own. Read-only.
+pub fn list(
+    conn: &Connection,
+    everyone: fsx_domain::admin::Slots,
+) -> Result<Vec<CharacterRow>, StorageError> {
     let read = |e: rusqlite::Error| StorageError::failed("characters", e);
     let mut stmt = conn
         .prepare(
@@ -47,7 +51,7 @@ pub fn list(conn: &Connection) -> Result<Vec<CharacterRow>, StorageError> {
         )
         .map_err(read)?;
     let rows = stmt
-        .query_map([fsx_domain::admin::DEFAULT_SLOTS], |r| {
+        .query_map([everyone.get()], |r| {
             Ok(CharacterRow {
                 character_id: r.get(0)?,
                 account_id: r.get(1)?,

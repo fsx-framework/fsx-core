@@ -66,6 +66,7 @@ pub struct Restored {
 pub fn restore_character(
     conn: &mut Connection,
     character: &CharacterId,
+    everyone: fsx_domain::admin::Slots,
     operator: &OperatorName,
     now: i64,
 ) -> Result<Restored, StorageError> {
@@ -91,7 +92,7 @@ pub fn restore_character(
         if status != "deleted" {
             return Err(StorageError::refused("that character is already active"));
         }
-        let limit = crate::identity_admin::slot_limit(tx, &account_id)
+        let limit = crate::identity_admin::slot_limit(tx, &account_id, everyone)
             .map_err(|e| StorageError::failed("character restore", e))?;
         let used: Vec<u32> = {
             let mut stmt = tx

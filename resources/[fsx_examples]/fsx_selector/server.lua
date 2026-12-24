@@ -68,7 +68,7 @@ FSX.command('char_new', function(ctx)
 end, {
     selecting = true,
     args = {
-        { name = 'slot', type = 'integer', min = 1, max = 4 },
+        { name = 'slot', type = 'integer', min = 1, max = 16 },
         { name = 'name', type = 'text', maxLength = 48 },
     },
 })
@@ -88,7 +88,7 @@ FSX.command('char_play', function(ctx)
     end
     -- ctx.account is stale now: speak to the new actor.
     FSX.notify(actor, ('Playing as %s.'):format(c.displayName))
-end, { selecting = true, args = { { name = 'slot', type = 'integer', min = 1, max = 4 } } })
+end, { selecting = true, args = { { name = 'slot', type = 'integer', min = 1, max = 16 } } })
 
 FSX.command('char_logout', function(ctx)
     local account, err = FSX.character.logout(ctx.actor)

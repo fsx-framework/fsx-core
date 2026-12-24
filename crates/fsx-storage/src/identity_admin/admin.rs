@@ -452,6 +452,7 @@ pub fn set_slots_offline(
     conn: &mut Connection,
     account: &fsx_types::AccountId,
     slots: Slots,
+    everyone: Slots,
     reason: &StaffReason,
     operator: &OperatorName,
     now_ms: i64,
@@ -475,7 +476,7 @@ pub fn set_slots_offline(
                 "an active character of that account sits in a slot above that number",
             ));
         }
-        let before = slot_limit(tx, account.as_str()).map_err(failed("account slots"))?;
+        let before = slot_limit(tx, account.as_str(), everyone).map_err(failed("account slots"))?;
         apply_slots(
             tx,
             account.as_str(),
