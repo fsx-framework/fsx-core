@@ -11,7 +11,7 @@
  *
  * Socket callbacks may run on the libuv thread inside FXServer. They only
  * parse, validate and append results to a bounded queue. Caller callbacks
- * run from `schedule` (setImmediate on the game thread) within a per-turn
+ * run from `schedule` (the next turn on the game thread) within a per-turn
  * budget.
  */
 (function (root) {

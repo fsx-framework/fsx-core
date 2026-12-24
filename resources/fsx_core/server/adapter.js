@@ -476,6 +476,7 @@ on('onResourceStop', (name) => {
 // ------------------------------------------------------------- events
 
 const events = FSXEvents.create({
+  schedule: FSXTurns.soon,
   // A resource the core refused to register hears nothing, even through
   // registrations made before the refusal arrived.
   live: (name, instance) => {
@@ -1202,7 +1203,7 @@ function openLink() {
     cert: bundle.cert,
     key: bundle.key,
     required: ['identity'],
-    schedule: setImmediate,
+    schedule: FSXTurns.soon,
     // Opt-in delivery timing for diagnostics, shown by fsxStatus.
     profile: GetConvar('fsx_profile', 'false') === 'true',
     // Hooks from a replaced link are ignored.

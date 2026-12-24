@@ -147,7 +147,7 @@ function fieldValue(record, f) {
   return record.view && Object.hasOwn(record.view, f) ? record.view[f] : null;
 }
 
-const newSync = (fields) => FSXClientSync.create({ fields, send, now, schedule: setImmediate, value: fieldValue });
+const newSync = (fields) => FSXClientSync.create({ fields, send, now, schedule: FSXTurns.soon, value: fieldValue });
 let sync = newSync([]);
 // A tracked bag was read again: push it to its own player.
 FSXItems.onRefreshed((src, record) => sync.changed(src, record, record.rev, ['inventory']));
@@ -178,7 +178,7 @@ const suggest = FSXSuggest.create({
   send,
   allowed: (src, ace) => Boolean(aceAllowed && aceAllowed(String(src), ace)),
   players: online,
-  schedule: setImmediate,
+  schedule: FSXTurns.soon,
 });
 
 // Principals moved: refresh that player's suggestions once, next turn.

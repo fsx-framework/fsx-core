@@ -65,7 +65,7 @@ function keepCatalog(merged) {
 /** The catalog, read as `who` when this link has none yet. */
 function catalogFor(who, cb) {
   if (catalog) {
-    setImmediate(() => cb(catalog, null));
+    FSXTurns.soon(() => cb(catalog, null));
     return null;
   }
   const at = era;
@@ -142,7 +142,7 @@ const bags = FSXBags.createCache({
     const refused = listBag(A.self(), A.handleOf(record), cb);
     if (refused) setImmediate(() => cb(null, refused));
   },
-  schedule: setImmediate,
+  schedule: FSXTurns.soon,
   refreshed: (record, bag, error) => {
     if (error && error.code === 'FORBIDDEN' && !trackRefused) {
       trackRefused = true;
@@ -225,7 +225,7 @@ function withBag(handle, itemId, cb, work, problem = null) {
   };
   const cached = cachedBag(who, A.current(handle));
   if (cached) {
-    setImmediate(() => finish(cached));
+    FSXTurns.soon(() => finish(cached));
     return null;
   }
   return listBag(who, handle, (bag, error) => (error ? cb(null, error) : finish(bag)));

@@ -19,6 +19,7 @@ files {
     'shared/lib.lua',
 }
 server_scripts {
+    'server/turns.js',
     'server/wire.js',
     'server/link.js',
     'server/events.js',
