@@ -2033,6 +2033,13 @@ function FSX.command(name, handler, options)
     if commands[name] or aliasOf[name] then
         return nil, failure('INVALID_ARGUMENT', 'that command is registered; dispose it first', 'fix')
     end
+    -- A command that asks for `command.<name>` is a restricted command of
+    -- FXServer, so the server's own groups decide who may use it. The kind of
+    -- a name stays the same until the server restarts.
+    local restricted = ace == 'command.' .. name
+    if native[name] ~= nil and native[name] ~= (restricted and 'restricted' or 'open') then
+        return nil, failure('INVALID_ARGUMENT', 'that name was registered with another kind of permission; choose another ace or restart the server', 'fix')
+    end
     local aliases = {}
     if options.aliases ~= nil then
         if type(options.aliases) ~= 'table' or #options.aliases > 8 then
@@ -2068,12 +2075,13 @@ function FSX.command(name, handler, options)
             aliasOf[typed] = name
         end
         if not native[typed] then
-            native[typed] = true
-            -- Not restricted for FXServer: the SDK refuses the console and
-            -- checks the ACE itself, so a refusal can be shown to the player.
+            local shut = restricted and typed == name
+            native[typed] = shut and 'restricted' or 'open'
+            -- Any other object is checked by the SDK, which tells the player
+            -- about a refusal. An alias asks for the object of its command.
             RegisterCommand(typed, function(source, words)
                 dispatch(typed, source, words)
-            end, false)
+            end, shut)
         end
     end
     suggest(name, reg)

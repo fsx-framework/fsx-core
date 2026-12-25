@@ -120,6 +120,15 @@ end, {
 
 Argument types are `integer`, `word`, `text`, `choice`, `player`, `item`, `weapon` and `coords`. Set `ace = true` to require `command.<name>`.
 
+A command with `ace = true` follows the groups in `server.cfg`. Allow it for a group, or for a [staff role](configuration.md):
+
+```cfg
+add_ace group.admin command.announce allow
+add_ace fsx.staff.moderator command.announce allow
+```
+
+Each command needs a name of its own. A name keeps its kind of permission until the server restarts.
+
 ```lua
 -- server
 FSX.rpc.register('garage:list', function(source, args)

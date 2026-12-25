@@ -7,6 +7,10 @@ FSX Core follows [semantic versioning](https://semver.org).
 - **Character slots:** `identity.character_slots` sets how many characters each player can have, from 1 to 16. Without it the limit is 16 instead of 4, and a character script sets a lower one. `FSX.accountSlots` also tells whether the number was set for that player alone.
 - **Answers and events:** delivered as soon as they arrive instead of on the server's next frame.
 
+## 1.0.2
+
+- **Command permissions (RBAC):** a command with `ace = true` follows the groups in `server.cfg`: only players with `command.<name>` can use it. Staff groups need an `add_ace` line for each command.
+
 ## 1.0.1
 
 - **Vehicles:** spawning and despawning a vehicle works without options. `warp` keeps trying for ten seconds, until the player sits in the vehicle.

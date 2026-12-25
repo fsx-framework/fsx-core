@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "fsx-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fsx-domain",
  "fsx-types",
@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "fsx-domain"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fsx-types",
  "serde_json",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "fsx-protocol"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fsx-types",
  "serde",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "fsx-server"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fsx-core",
  "fsx-domain",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "fsx-storage"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fs4",
  "fsx-core",
@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "fsx-types"
-version = "1.0.1"
+version = "1.0.2"
 
 [[package]]
 name = "getrandom"
