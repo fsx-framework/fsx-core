@@ -2,6 +2,10 @@
 
 FSX Core follows [semantic versioning](https://semver.org).
 
+## 1.0.2
+
+- **Command permissions (RBAC):** a command with `ace = true` follows the groups in `server.cfg`: only players with `command.<name>` can use it. Staff groups need an `add_ace` line for each command.
+
 ## 1.0.1
 
 - **Vehicles:** spawning and despawning a vehicle works without options. `warp` keeps trying for ten seconds, until the player sits in the vehicle.
