@@ -152,11 +152,13 @@ grants = ["moderation.read", "inventory.read", "session.write", "operation.read"
 | `offers."<id>".group`, `min_grade`, `on_duty` | none | Who may buy |
 | `status.<id>.label` | required | Name; up to 16 statuses |
 | `status.<id>.max`, `start` | `100`, `max` | Points, 1–1,000 |
-| `status.<id>.decay_per_hour` | required | Points lost per hour while the character plays |
+| `status.<id>.decay_per_hour` | required | Points lost per hour while the character plays. `10` empties 100 points in 10 hours |
 | `vehicles.plate_pattern` | required | 8 characters: `#` a digit, `A` a capital letter |
 | `vehicles.garages` | any | Allowed garage IDs; new vehicles go to the first |
 | `vehicles.storage.<class>` | `default` required | `trunk_slots`, `trunk_mass_g`, `glovebox_slots`, `glovebox_mass_g` |
 | `vehicles.out_on_restart` | `keep` | `keep`, `store` or `impound` vehicles left out |
+
+The core keeps a status, lowers it and lets items change it with `use.status`. Showing it, and what happens when it is empty, is the work of a HUD script. Such a script reads the field `status` and changes values with `status.adjust`; see [Scripting](scripting.md#reading).
 
 ## `[limits]`
 
