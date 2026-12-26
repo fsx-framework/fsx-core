@@ -53,6 +53,7 @@
   const HOLDERS = Object.freeze(['characterId', 'groupId', 'accountId']);
   /** A ledger reason: a money reason or an operator's printable text (1-120 bytes). */
   const MAX_REASON_BYTES = 120;
+  const MAX_INVOICE_LABEL = 64;
   /** The largest grade (fsx-domain Grade). */
   const MAX_GRADE = 255;
   const MAX_I64 = 9223372036854775807n;
@@ -419,6 +420,13 @@
   /** A grade, 0 to 255. */
   const isGrade = (n) => isInt(n) && n <= MAX_GRADE;
 
+  /** The label of a resource's invoice: 1 to 64 printable characters. */
+  function isInvoiceLabel(s) {
+    if (typeof s !== 'string' || /[\u0000-\u001f\u007f-\u009f"\\]/.test(s)) return false;
+    const n = [...s].length;
+    return n >= 1 && n <= MAX_INVOICE_LABEL;
+  }
+
   /** A ledger reason: 1-120 bytes of text without control characters. */
   function isLedgerReason(s) {
     if (typeof s !== 'string' || s.length === 0 || /[\u0000-\u001f\u007f-\u009f]/.test(s)) return false;
@@ -641,11 +649,14 @@
       if (!isMillis(e.intervalStart)) throw new WireError('intervalStart');
       if (!isToken(e.ledgerId)) throw new WireError('ledgerId');
     } else if (e.event === 'invoice.changed') {
-      const keys = ['event', 'invoiceId', 'status', 'fromCharacterId', 'toCharacterId'];
+      // From a character, or from a resource with the label it chose.
+      const from = Object.hasOwn(e, 'fromResource') ? ['fromResource', 'fromLabel'] : ['fromCharacterId'];
+      const keys = ['event', 'invoiceId', 'status', ...from, 'toCharacterId'];
       fields(e, [...keys, 'fromGroup'], keys);
       if (!isToken(e.invoiceId)) throw new WireError('invoiceId');
       if (!INVOICE_STATUS.has(e.status)) throw new WireError('status');
-      if (!isToken(e.fromCharacterId)) throw new WireError('fromCharacterId');
+      if (!isToken(e[from[0]])) throw new WireError(from[0]);
+      if (from.length > 1 && !isInvoiceLabel(e.fromLabel)) throw new WireError('fromLabel');
       if (!isToken(e.toCharacterId)) throw new WireError('toCharacterId');
       if (Object.hasOwn(e, 'fromGroup') && !isGroupId(e.fromGroup)) throw new WireError('fromGroup');
     } else if (e.event === 'money.changed') {

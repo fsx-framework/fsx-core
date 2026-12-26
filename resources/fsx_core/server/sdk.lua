@@ -380,6 +380,7 @@ end
 --- money.read: `{ characterId, groupId, grade, amount, onDuty,
 --- intervalStart, ledgerId }` for one payroll payment and `{ invoiceId,
 --- status, fromCharacterId, toCharacterId, fromGroup? }` for an invoice
+--- (one of a resource has fromResource and fromLabel, no fromCharacterId)
 --- created, paid or cancelled; amounts and times are decimal strings.
 --- money.changed reaches them too, once per posting to a wallet:
 --- `{ ledgerId, kind, delta, balance, reason, counterpartyKind, actorId?,
