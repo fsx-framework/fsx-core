@@ -121,7 +121,7 @@ RegisterNetEvent(EVENT, function(message)
 end)
 
 --- fsx_core stopped: nothing it pushed is current any more.
-AddEventHandler('onClientResourceStop', function(name)
+AddEventHandler('onResourceStop', function(name)
     if name == RESOURCE then
         stopped = true
         return

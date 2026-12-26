@@ -15,6 +15,8 @@
   const WIRE_VERSION = '1.0';
   const ALPN = 'fsx/1';
   const LIMITS = Object.freeze({ maxFrame: 65536, maxDepth: 8, maxEntries: 128, maxInt: 2147483647 });
+  /** For frames of the core: a stored value is two levels deeper in an answer than in its request. */
+  const ANSWER = Object.freeze({ ...LIMITS, maxDepth: 10 });
   const RETRY = new Set(['fix', 'never', 'refresh', 'backoff', 'resolve', 'operator']);
   const MAX_LIST = 16;
   const MAX_MESSAGE = 256;
@@ -66,7 +68,7 @@
 
   const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-  function parseObject(bytes, limits = LIMITS) {
+  function parseObject(bytes, limits = ANSWER) {
     let text;
     try {
       text = utf8.decode(bytes);

@@ -1432,7 +1432,7 @@ function FSX.client.drawMarker(o)
     return true
 end
 
-AddEventHandler('onClientResourceStop', function(name)
+AddEventHandler('onResourceStop', function(name)
     if name ~= RESOURCE then
         return
     end

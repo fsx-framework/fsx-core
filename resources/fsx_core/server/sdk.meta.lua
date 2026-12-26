@@ -1930,7 +1930,8 @@ function FSX.shop.purchase(actor, input, operationId, callback) end
 function FSX.data.get(actor, input, callback) end
 
 --- Durable compare-and-set in this resource's namespace. A stale version
---- returns a declined receipt with STATE_CHANGED. Async.
+--- returns a declined receipt with STATE_CHANGED. The value is
+--- at most 8 KiB, nested at most 6 deep. Async.
 ---@param actor FSXActor
 ---@param input FSXDataSetInput
 ---@param operationId string

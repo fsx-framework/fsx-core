@@ -82,6 +82,7 @@ A view holds the fields a server needs all the time: profile, job, groups, balan
 | Event | Result |
 |---|---|
 | A resource restarts | Its registrations end; stored state is unaffected |
+| `fsx_core` restarts | Calls fail with `UNAVAILABLE` until it is back, and open durable calls return `OUTCOME_UNKNOWN`. Event handlers, commands and RPCs are registered again. Players choose their character again. |
 | The link drops | Players stay connected, calls fail with `UNAVAILABLE`, and `fsx_core` reconnects and rebinds everyone. Durable calls already sent return `OUTCOME_UNKNOWN`. |
 | The core crashes | Committed work is safe. Work without an answer is settled by its operation ID. |
 | The disk is nearly full | Changes are refused before they start |

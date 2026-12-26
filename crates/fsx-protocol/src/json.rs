@@ -24,6 +24,10 @@ pub const WIRE: Limits = Limits {
     max_entries: 128,
 };
 
+/// How deep a frame of the core may nest: a stored value is two levels
+/// deeper in an answer than in the request that wrote it.
+pub const ANSWER_DEPTH: usize = WIRE.max_depth + 2;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
