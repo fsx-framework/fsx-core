@@ -71,7 +71,7 @@ A resource with a durable capability must also have `operation.read` and `operat
 grants = ["moderation.read", "inventory.read", "session.write", "operation.read", "operation.resolve"]
 ```
 
-`moderation.read` is for the ban check, `inventory.read` for the client `inventory` field, and `session.write` for saving players when txAdmin stops the server.
+`moderation.read` is for the ban check and for staff roles (`[staff.<role>]`), `inventory.read` for the client `inventory` field, and `session.write` for saving players when txAdmin stops the server.
 
 ## Identity
 

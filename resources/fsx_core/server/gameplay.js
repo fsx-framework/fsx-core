@@ -218,6 +218,30 @@
     return Array.isArray(v) && v.length === 0 ? {} : v;
   }
 
+  // The `model` of a vehicle's props is the game's unsigned 32-bit hash,
+  // half of which lie above what the wire carries as a number. Those are
+  // stored as the data store writes them, and read back as numbers.
+  const isModel = (v) => Number.isInteger(v) && v > MAX_WIRE_INT && v <= 0xffffffff;
+
+  /** A props object as the wire takes it. */
+  function propsIn(v) {
+    const props = object(v);
+    return props !== null && typeof props === 'object' && !Array.isArray(props) && isModel(props.model)
+      ? { ...props, model: storeLeaf(props.model) } : props;
+  }
+
+  /** A vehicle with its props as they were given. */
+  function vehicleOut(v) {
+    const model = v && v.props && typeof v.props === 'object' ? readLeaf(v.props.model) : undefined;
+    return isModel(model) ? { ...v, props: { ...v.props, model } } : v;
+  }
+
+  /** The answer of a call for one vehicle. */
+  const oneVehicle = (v) => ({ value: vehicleOut(v) });
+
+  /** The answer of a call for a page of vehicles. */
+  const vehiclePage = (v) => ({ value: v && Array.isArray(v.items) ? { ...v, items: v.items.map(vehicleOut) } : v });
+
   /** A list as a copied array; an empty Lua table as `[]`. */
   function list(v) {
     if (Array.isArray(v)) return v.slice();
@@ -236,7 +260,8 @@
       if (method === 'status.adjust' && clean.delta !== undefined) {
         clean.delta = signed(clean.delta);
       }
-      for (const f of ['metadata', 'props']) if (clean[f] !== undefined) clean[f] = object(clean[f]);
+      if (clean.metadata !== undefined) clean.metadata = object(clean.metadata);
+      if (clean.props !== undefined) clean.props = propsIn(clean.props);
       if (clean.keys !== undefined) clean.keys = list(clean.keys);
       return Adapter.call(method, handle, clean, operationId, cb, null, opts);
     };
@@ -746,11 +771,11 @@
     fsxMoneySetPayroll: staff('money.setPayroll'),
     /** One page of the actor's owned and keyed vehicles. */
     fsxVehiclesList(handle, cursor, cb) {
-      return Adapter.call('vehicle.list', handle, cursorInput(cursor), null, cb);
+      return Adapter.call('vehicle.list', handle, cursorInput(cursor), null, cb, vehiclePage);
     },
     /** Resource-level: one vehicle by exactly one of `vehicleId` or `plate`. */
     fsxVehiclesGet(input, cb) {
-      return Adapter.callResource(Adapter.consumer(), 'vehicle.get', pick(input, ['vehicleId', 'plate']), cb);
+      return Adapter.callResource(Adapter.consumer(), 'vehicle.get', pick(input, ['vehicleId', 'plate']), cb, oneVehicle);
     },
     /** Durable: a new vehicle with a minted plate and VIN. */
     fsxVehiclesRegister: durable('vehicle.register', ORDERED),
@@ -774,11 +799,11 @@
     fsxVehiclesDeregister: staff('vehicle.deregister', ORDERED),
     /** Resource-level: one page of a character's or group's vehicles. */
     fsxVehiclesListByOwner(input, cb) {
-      return Adapter.callResource(Adapter.consumer(), 'vehicles.listByOwner', pick(input, INPUTS['vehicles.listByOwner']), cb);
+      return Adapter.callResource(Adapter.consumer(), 'vehicles.listByOwner', pick(input, INPUTS['vehicles.listByOwner']), cb, vehiclePage);
     },
     /** Resource-level: one page of the vehicles that are out. */
     fsxVehiclesListOut(cursor, cb) {
-      return Adapter.callResource(Adapter.consumer(), 'vehicles.listOut', cursorInput(cursor), cb);
+      return Adapter.callResource(Adapter.consumer(), 'vehicles.listOut', cursorInput(cursor), cb, vehiclePage);
     },
     /** A signed status delta in thousandths, clamped. */
     fsxStatusAdjust: durable('status.adjust'),
@@ -841,5 +866,5 @@
   };
 
   for (const [name, fn] of Object.entries(api)) exports(name, fn);
-  globalThis.FSXGameplay = Object.freeze({ readCatalog });
+  globalThis.FSXGameplay = Object.freeze({ readCatalog, oneVehicle });
 })();
