@@ -72,7 +72,7 @@ const natives = {
 
 const spawner = E.createSpawner({
   natives,
-  get: (who, vehicleId, cb) => A.callResource(who, 'vehicle.get', { vehicleId }, cb),
+  get: (who, vehicleId, cb) => A.callResource(who, 'vehicle.get', { vehicleId }, cb, globalThis.FSXGameplay.oneVehicle),
   setStored: (who, actor, input, operationId, cb) => A.callAs(who, 'vehicle.setStored', actor, {
     vehicleId: input.vehicleId, stored: input.stored, expectedVersion: String(input.expectedVersion),
   }, operationId, cb, undefined, { ordered: true }),

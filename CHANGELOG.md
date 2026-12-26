@@ -2,6 +2,11 @@
 
 FSX Core follows [semantic versioning](https://semver.org).
 
+## 1.0.4
+
+- **Vehicle properties:** `FSX.vehicles.register` and `setProps` take the properties of every vehicle model from `FSX.client.getVehicleProps`.
+- **Configuration guide:** staff roles need `moderation.read` for `fsx_core`.
+
 ## 1.0.3
 
 - **Invoices:** creating, paying or cancelling an invoice of a resource (`FSX.invoice.createAny`) keeps the link to the core open.
