@@ -17,6 +17,9 @@ use std::fmt;
 
 /// Bytes of a value's canonical encoding.
 pub const MAX_VALUE_BYTES: usize = 8 * 1024;
+/// Objects and arrays inside each other in a value, itself included: what a
+/// request has room for.
+pub const MAX_VALUE_DEPTH: usize = 6;
 /// Keys per namespace and character.
 pub const MAX_KEYS: usize = 64;
 /// Characters in a key.
@@ -48,7 +51,9 @@ impl fmt::Display for InputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             InputError::Key => "a key is 1-64 characters of a-z 0-9 . _ -",
-            InputError::Value => "a value is a JSON object or array of at most 8 KiB",
+            InputError::Value => {
+                "a value is a JSON object or array of at most 8 KiB, nested at most 6 deep"
+            }
             InputError::Version => "a version is a canonical decimal string",
             InputError::Prefix => "a prefix is 0-48 characters of a-z 0-9 . _ -",
         })
@@ -101,11 +106,31 @@ impl KeyPrefix {
     }
 }
 
+/// The deepest nesting of objects and arrays in a JSON text.
+fn nesting(text: &str) -> usize {
+    let (mut now, mut most) = (0usize, 0usize);
+    let (mut string, mut escaped) = (false, false);
+    for b in text.bytes() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if string => escaped = true,
+            b'"' => string = !string,
+            b'{' | b'[' if !string => {
+                now += 1;
+                most = most.max(now);
+            }
+            b'}' | b']' if !string => now = now.saturating_sub(1),
+            _ => {}
+        }
+    }
+    most
+}
+
 /// A namespace: the resource name that owns it.
 pub type Namespace = ResourceName;
 
 /// A value in its canonical JSON encoding: an object or an array of at
-/// most 8 KiB. The boundary parses and re-encodes it; this type only
+/// most 8 KiB, nested at most [`MAX_VALUE_DEPTH`] deep. The boundary parses and re-encodes it; this type only
 /// checks the bounds of the result.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DataValue(String);
@@ -116,7 +141,7 @@ impl DataValue {
             (text.as_bytes().first(), text.as_bytes().last()),
             (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']'))
         );
-        if shape && text.len() <= MAX_VALUE_BYTES {
+        if shape && text.len() <= MAX_VALUE_BYTES && nesting(text) <= MAX_VALUE_DEPTH {
             Ok(DataValue(text.to_owned()))
         } else {
             Err(InputError::Value)

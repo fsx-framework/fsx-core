@@ -7,7 +7,7 @@ This is the private protocol between `fsx_core` and the core, wire version `1.0`
 - One TCP connection on a loopback address, with TLS and certificates on both sides. Each side pins the other. ALPN is `fsx/1`.
 - One adapter may be connected at a time.
 - A frame is a four-byte big-endian length and that many bytes of UTF-8 JSON, one object per frame, at most 65,536 bytes.
-- Parsers reject duplicate keys, invalid UTF-8, unknown fields, nesting deeper than 8 and collections over 128 entries.
+- Parsers reject duplicate keys, invalid UTF-8, unknown fields, nesting deeper than 8 (10 in a frame of the core) and collections over 128 entries.
 
 ## Values
 

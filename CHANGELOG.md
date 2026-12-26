@@ -7,6 +7,13 @@ FSX Core follows [semantic versioning](https://semver.org).
 - **Character slots:** `identity.character_slots` sets how many characters each player can have, from 1 to 16. Without it the limit is 16 instead of 4, and a character script sets a lower one. `FSX.accountSlots` also tells whether the number was set for that player alone.
 - **Answers and events:** delivered as soon as they arrive instead of on the server's next frame.
 
+## 1.0.3
+
+- **Invoices:** creating, paying or cancelling an invoice of a resource (`FSX.invoice.createAny`) keeps the link to the core open.
+- **Data stores:** a value may be nested at most 6 deep, and every stored value can be read again.
+- **Restart of `fsx_core`:** packages keep their event handlers, commands, RPCs and item uses, and open calls get an answer.
+- **Client library:** cleans up when its resource stops.
+
 ## 1.0.2
 
 - **Command permissions (RBAC):** a command with `ace = true` follows the groups in `server.cfg`: only players with `command.<name>` can use it. Staff groups need an `add_ace` line for each command.

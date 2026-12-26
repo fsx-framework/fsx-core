@@ -30,19 +30,82 @@ FSX.stash = FSX.stash or {}
 FSX.buckets = FSX.buckets or {}
 FSX.commands = FSX.commands or {}
 
-local core = exports.fsx_core
 local RESOURCE = GetCurrentResourceName()
 local stopped = false
-
-AddEventHandler('onResourceStop', function(name)
-    if name == RESOURCE then
-        stopped = true
-    end
-end)
 
 local function failure(code, message, retry)
     return { code = code, message = message, retry = retry }
 end
+
+-- ------------------------------------------------------------ fsx_core itself
+
+--- Whether fsx_core can answer. It may stop and start again while this
+--- resource runs.
+local up, starts = true, 0
+do
+    local state = GetResourceState('fsx_core')
+    up = state ~= 'missing' and state ~= 'stopped' and state ~= 'stopping'
+end
+
+local function away()
+    return failure('UNAVAILABLE', 'fsx_core is not started', 'backoff')
+end
+
+--- What a local export answers while fsx_core is away, by its kind of
+--- answer: a plain value or `{ value, err }`.
+local PLAIN = {
+    fsxAccount = true, fsxAccountRef = true, fsxAccountSlots = true, fsxAccountSlotsOwn = true,
+    fsxActor = true, fsxSource = true, fsxStatus = true, fsxOff = true,
+}
+local PAIR = {
+    fsxPlayer = true, fsxFind = true, fsxPlayers = true, fsxPlayersNear = true, fsxOperationNew = true,
+    fsxHasCapability = true, fsxGroupsHas = true, fsxGroupsCount = true, fsxGroupsCountType = true,
+    fsxGroupsCatalog = true, fsxVehiclesFromEntity = true, fsxVehiclesEntityOf = true,
+}
+
+--- Set while `async` sends: whether the call names an operation, so that
+--- its outcome is unknown when no answer comes.
+local sent = nil
+
+--- The exports of fsx_core.
+local core = setmetatable({}, { __index = function(self, name)
+    local target = exports.fsx_core
+    local plain, pair = PLAIN[name], PAIR[name]
+    local function call(_, ...)
+        if not up then
+            if plain then return nil end
+            if pair then return { nil, away() } end
+        end
+        if sent then
+            for i = 1, select('#', ...) do
+                local arg = select(i, ...)
+                if type(arg) == 'string' and arg:sub(1, 3) == 'op.' then sent.operation = true end
+            end
+        end
+        return target[name](target, ...)
+    end
+    rawset(self, name, call)
+    return call
+end })
+
+--- Calls waiting for their answer -> what settles them. fsx_core takes the
+--- answers with it when it stops.
+local open = {}
+
+AddEventHandler('onResourceStop', function(name)
+    if name == RESOURCE then
+        stopped = true
+    elseif name == 'fsx_core' then
+        up, starts = false, starts + 1
+        local waiting = open
+        open = {}
+        for call, settle in pairs(waiting) do
+            settle(nil, call.operation
+                and failure('OUTCOME_UNKNOWN', 'fsx_core stopped before the answer', 'resolve')
+                or failure('UNAVAILABLE', 'fsx_core stopped', 'backoff'))
+        end
+    end
+end)
 
 -- ------------------------------------------------------------ registration
 
@@ -63,14 +126,29 @@ end
 -- Register when this resource loads and whenever fsx_core starts, not at
 -- the first call: a player's first command must not find the resource
 -- unregistered (NOT_READY, or no account handle).
--- A restarted fsx_core also learns this resource's RPCs and suggestions
--- again.
+-- A restarted fsx_core also learns this resource's event handlers, RPCs
+-- and suggestions again.
 local reoffer
 registration()
+
+--- fsx_core is starting: its exports answer a moment after onResourceStart.
+local function rejoin()
+    starts = starts + 1
+    local mine, wait = starts, 0
+    CreateThread(function()
+        repeat
+            Wait(wait)
+            wait = math.min(wait + 50, 1000)
+            if stopped or mine ~= starts then return end
+        until registration()
+        up = true
+        reoffer()
+    end)
+end
+
 AddEventHandler('onResourceStart', function(name)
     if name == 'fsx_core' then
-        registration()
-        reoffer()
+        rejoin()
     end
 end)
 
@@ -94,14 +172,22 @@ local function async(invoke, callback)
         if type(callback) ~= 'function' then
             return nil, failure('INVALID_ARGUMENT', 'callback must be a function', 'fix')
         end
-        local sending, done = true, false
+        if not up then
+            SetTimeout(0, function()
+                if not stopped then callback(nil, away()) end
+            end)
+            return nil, nil
+        end
+        local sending, done, call = true, false, {}
         local function deliver(value, err)
+            open[call] = nil
             if done or stopped then
                 return
             end
             done = true
             callback(value, err)
         end
+        open[call], sent = deliver, call
         local refused = invoke(function(value, err)
             if sending then
                 -- Never call the callback inline: an answer that arrives
@@ -111,7 +197,7 @@ local function async(invoke, callback)
                 deliver(value, err)
             end
         end)
-        sending = false
+        sending, sent = false, nil
         if refused then
             SetTimeout(0, function() deliver(nil, refused) end)
         end
@@ -120,11 +206,19 @@ local function async(invoke, callback)
     if not coroutine.isyieldable() then
         return nil, failure('NOT_YIELDABLE', 'pass a callback or call from a coroutine', 'fix')
     end
-    local p = promise.new()
-    local refused = invoke(function(value, err)
+    if not up then
+        return nil, away()
+    end
+    local p, call = promise.new(), {}
+    local function settle(value, err)
+        open[call] = nil
         p:resolve({ value, err })
-    end)
+    end
+    open[call], sent = settle, call
+    local refused = invoke(settle)
+    sent = nil
     if refused then
+        open[call] = nil
         return nil, refused
     end
     local result = Citizen.Await(p)
@@ -248,6 +342,21 @@ function FSX.character.logout(actor, callback)
     return async(function(cb) return core:fsxCharacterLogout(actor, cb) end, callback)
 end
 
+--- What this resource listens to, offered again when fsx_core restarts.
+local listeners = {}
+
+local function listen(entry)
+    local result = core:fsxOn(entry.event, function(payload)
+        if not stopped and listeners[entry] then
+            entry.handler(payload)
+        end
+    end, entry.filter)
+    if result.error then
+        return result.error
+    end
+    entry.id = result.id
+end
+
 --- Register a local event handler: player.loaded,
 --- player.resynced, player.changed, player.closed, core.availability,
 --- observer.reset, inventory.container, vehicle.changed, vehicle.spawned,
@@ -273,6 +382,7 @@ end
 --- money.read: `{ characterId, groupId, grade, amount, onDuty,
 --- intervalStart, ledgerId }` for one payroll payment and `{ invoiceId,
 --- status, fromCharacterId, toCharacterId, fromGroup? }` for an invoice
+--- (one of a resource has fromResource and fromLabel, no fromCharacterId)
 --- created, paid or cancelled; amounts and times are decimal strings.
 --- money.changed reaches them too, once per posting to a wallet:
 --- `{ ledgerId, kind, delta, balance, reason, counterpartyKind, actorId?,
@@ -285,19 +395,18 @@ function FSX.on(event, handler, filter)
     if type(handler) ~= 'function' then
         return nil, failure('INVALID_ARGUMENT', 'handler must be a function', 'fix')
     end
-    local result = core:fsxOn(event, function(payload)
-        if not stopped then
-            handler(payload)
+    local entry = { event = event, handler = handler, filter = filter }
+    if up then
+        local problem = listen(entry)
+        if problem then
+            return nil, problem
         end
-    end, filter)
-    if result.error then
-        return nil, result.error
     end
-    local id, disposed = result.id, false
+    listeners[entry] = true
     return function()
-        if not disposed then
-            disposed = true
-            core:fsxOff(id)
+        if listeners[entry] then
+            listeners[entry] = nil
+            if entry.id then core:fsxOff(entry.id) end
         end
     end
 end
@@ -2102,6 +2211,18 @@ function FSX.command(name, handler, options)
 end
 
 function reoffer()
+    for entry in pairs(listeners) do
+        entry.id = nil
+        -- An actor's session ended with the old fsx_core.
+        if entry.filter and entry.filter.actor then
+            listeners[entry] = nil
+        else
+            local ok, problem = pcall(listen, entry)
+            if not ok or problem then
+                print(('[fsx] cannot listen to %s: %s'):format(tostring(entry.event), ok and problem.message or tostring(problem)))
+            end
+        end
+    end
     for name, handler in pairs(rpcs) do
         pcall(offer, name, handler)
     end

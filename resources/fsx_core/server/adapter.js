@@ -64,7 +64,7 @@ const SELF = GetCurrentResourceName();
 const crypto = require('node:crypto');
 const CONVAR = 'fsx_link';
 const REMOVED = 'removed';
-const SDK_VERSION = '1.0.2';
+const SDK_VERSION = '1.0.3';
 const MARK = '[fsx] ';
 /** Binds in flight at once; the core reserves 64 lifecycle slots per link. */
 const BIND_WINDOW = 32;
