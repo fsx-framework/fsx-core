@@ -521,7 +521,7 @@
         stats.localRejects++;
         return linkError(code, message, retry);
       };
-      if (!['call', 'register', 'retire', 'bind', 'close', 'installed', 'repair'].includes(kind)) {
+      if (!['call', 'register', 'retire', 'bind', 'close', 'installed', 'repair', 'decided'].includes(kind)) {
         return reject('INVALID_ARGUMENT', 'unknown request kind', 'fix');
       }
       // A malformed ID would make the core close the whole link: refuse it here.
@@ -529,10 +529,16 @@
         return reject('INVALID_ARGUMENT', 'operationId must be a string', 'fix');
       }
       if (!socket || !session) return reject('UNAVAILABLE', 'link not active', 'backoff');
-      if (state === 'draining' && kind === 'call') return reject('UNAVAILABLE', 'core is draining', 'backoff');
+      if (state === 'draining' && (kind === 'call' || kind === 'decided')) return reject('UNAVAILABLE', 'core is draining', 'backoff');
       // Count results awaiting delivery too, so a producer outrunning the game
       // thread cannot grow the delivery queue without bound.
-      if (inFlight.size + undelivered >= session.maxInFlight) return reject('OVERLOADED', 'link in-flight limit reached', 'backoff');
+      if (kind !== 'decided') {
+        // Changes answered earlier go first; a call never overtakes them.
+        const clear = typeof o.before !== 'function' || o.before();
+        if (!clear && kind === 'call') return reject('OVERLOADED', 'outbound buffer full', 'backoff');
+        if (!socket || !session) return reject('UNAVAILABLE', 'link not active', 'backoff');
+      }
+      if (kind !== 'decided' && inFlight.size + undelivered >= session.maxInFlight) return reject('OVERLOADED', 'link in-flight limit reached', 'backoff');
       const budgetMs = Math.min(Math.floor((opts && opts.budgetMs) ?? o.callMs), o.callMs);
       if (!(budgetMs > 0)) return reject('DEADLINE_EXCEEDED', 'no time budget', 'backoff');
       const requestId = String(nextRequest + 1n);
@@ -552,7 +558,9 @@
         ? Boolean(opts.mutation)
         : kind === 'call' && typeof payload.operationId === 'string' && payload.method !== 'operation.get';
       const entry = { callback, mutation, done: false, timer: null };
-      entry.timer = timers.setTimeout(() => {
+      // A change answered earlier has no deadline: it is answered by the
+      // core or ends with the link.
+      if (!(opts && opts.untilClosed)) entry.timer = timers.setTimeout(() => {
         entry.timer = null;
         if (entry.done) return;
         stats.deadlines++;
@@ -569,6 +577,18 @@
       if (opts && typeof opts.onRequestId === 'function') opts.onRequestId(requestId);
       socket.write(frame);
       return null;
+    }
+
+    /** Run `fn` and send what it requests as one write. */
+    function together(fn) {
+      const at = socket;
+      if (!at || typeof at.cork !== 'function') return fn();
+      at.cork();
+      try {
+        return fn();
+      } finally {
+        at.uncork();
+      }
     }
 
     /**
@@ -597,6 +617,7 @@
       start,
       stop,
       request,
+      together,
       newOperationId,
       state: () => state,
       failure: () => failure,

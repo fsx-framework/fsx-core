@@ -74,6 +74,8 @@ pub struct Floor(i64);
 
 impl Floor {
     pub const ZERO: Floor = Floor(0);
+    /// No configured floor: only the range of the ledger bounds it.
+    pub const NONE: Floor = Floor(-i64::MAX);
 
     /// `"0"` or `"-<canonical positive decimal>"` within the signed 64-bit
     /// range, so configuration and arithmetic agree exactly.
@@ -98,6 +100,9 @@ impl Floor {
 
 impl fmt::Display for Floor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if *self == Floor::NONE {
+            return f.write_str("none");
+        }
         write!(f, "{}", self.0)
     }
 }

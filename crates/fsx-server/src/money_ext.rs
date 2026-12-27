@@ -111,7 +111,7 @@ pub struct RawMoney {
 pub struct RawGroupMoney {
     pub account: Option<bool>,
     pub account_min_grade: Option<i64>,
-    pub manager_min_grade: u8,
+    pub manager_min_grade: Option<u8>,
     /// Salary text by grade, for grades written as tables with a salary.
     pub salaries: Vec<(u32, String)>,
     /// `off_duty_pay` text by grade.
@@ -192,8 +192,10 @@ impl MoneyConfig {
 /// `[resources.<name>.budgets]`, validated.
 #[derive(Clone, Debug, Serialize)]
 pub struct Budgets {
-    pub pay_per_hour: String,
-    pub pay_per_call: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pay_per_hour: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pay_per_call: Option<String>,
     #[serde(skip)]
     pub budget: Budget,
 }
@@ -325,7 +327,13 @@ pub fn config(
                         "groups.{key}.account needs module economy, which is not enabled"
                     ));
                 }
-                let min = min.unwrap_or(i64::from(g.manager_min_grade));
+                let min = min
+                    .or(g.manager_min_grade.map(i64::from))
+                    .ok_or_else(|| {
+                        ConfigError(format!(
+                            "groups.{key}.account_min_grade is required: the group has an account and no manager_min_grade"
+                        ))
+                    })?;
                 let grade = u32::try_from(min)
                     .ok()
                     .filter(|n| (*n as usize) < g.grades)
@@ -420,47 +428,49 @@ pub fn config(
 }
 
 /// The money keys of `[resources.<name>.budgets]` (one table with the item
-/// budgets, read by `items::budgets`): `pay_per_hour` and `pay_per_call`
-/// together, with the `money.pay` grant.
+/// budgets, read by `items::budgets`): `pay_per_hour` and `pay_per_call`,
+/// each optional, with the `money.pay` or `money.pay_any` grant.
 pub fn budgets(
     name: &str,
     grants: &std::collections::BTreeSet<String>,
     pay_per_hour: Option<String>,
     pay_per_call: Option<String>,
 ) -> Result<Option<Budgets>, ConfigError> {
-    let (hour, call) = match (pay_per_hour, pay_per_call) {
-        (None, None) => return Ok(None),
-        (Some(h), Some(c)) => (h, c),
-        _ => {
-            return fail(format!(
-                "resources.{name}.budgets: pay_per_hour and pay_per_call go together"
-            ));
-        }
-    };
-    if !grants.contains("money.pay") {
+    if pay_per_hour.is_none() && pay_per_call.is_none() {
+        return Ok(None);
+    }
+    if !["money.pay", "money.pay_any"]
+        .iter()
+        .any(|g| grants.contains(*g))
+    {
         return fail(format!(
-            "resources.{name}.budgets: pay budgets need the money.pay grant"
+            "resources.{name}.budgets: pay budgets need the money.pay grant or money.pay_any"
         ));
     }
-    let amount = |key: &str, text: &str| {
-        Amount::parse(text).map_err(|_| {
-            ConfigError(format!(
-                "resources.{name}.budgets.{key} must be a decimal string of minor units from 1 to 9000000000000"
-            ))
-        })
+    let amount = |key: &str, text: &Option<String>| {
+        let parse = |t: &String| {
+            Amount::parse(t).map_err(|_| {
+                ConfigError(format!(
+                    "resources.{name}.budgets.{key} must be a decimal string of minor units from 1 to 9000000000000"
+                ))
+            })
+        };
+        text.as_ref().map(parse).transpose()
     };
     let budget = Budget {
-        per_hour: amount("pay_per_hour", &hour)?,
-        per_call: amount("pay_per_call", &call)?,
+        per_hour: amount("pay_per_hour", &pay_per_hour)?,
+        per_call: amount("pay_per_call", &pay_per_call)?,
     };
-    if budget.per_call.get() > budget.per_hour.get() {
+    if let (Some(call), Some(hour)) = (budget.per_call, budget.per_hour)
+        && call > hour
+    {
         return fail(format!(
             "resources.{name}.budgets: pay_per_call cannot exceed pay_per_hour"
         ));
     }
     Ok(Some(Budgets {
-        pay_per_hour: hour,
-        pay_per_call: call,
+        pay_per_hour,
+        pay_per_call,
         budget,
     }))
 }
@@ -472,12 +482,12 @@ pub fn settings(cfg: &Config) -> Option<fsx_storage::economy::Settings> {
         .map(|e| e.settings().with_money(cfg.money.money.clone()))
 }
 
-fn invalid(message: &'static str) -> Refusal {
+pub(crate) fn invalid(message: &'static str) -> Refusal {
     Refusal::new(ErrorCode::InvalidArgument, message)
 }
 
 /// Only `allowed` fields, and every one of `required`.
-fn fields(input: &Object, allowed: &[&str], required: &[&str]) -> Result<(), Refusal> {
+pub(crate) fn fields(input: &Object, allowed: &[&str], required: &[&str]) -> Result<(), Refusal> {
     if input.keys().any(|k| !allowed.contains(&k)) {
         return Err(invalid("unknown input field"));
     }
@@ -505,7 +515,7 @@ pub(crate) fn kind(input: &Object, key: &str) -> Result<Option<AccountKind>, Ref
         .transpose()
 }
 
-fn amount(input: &Object) -> Result<Amount, Refusal> {
+pub(crate) fn amount(input: &Object) -> Result<Amount, Refusal> {
     match input.get("amount") {
         Some(Value::Str(s)) => Amount::parse(s).map_err(|_| {
             invalid("amount must be a canonical decimal string from 1 to 9000000000000")
@@ -514,7 +524,7 @@ fn amount(input: &Object) -> Result<Amount, Refusal> {
     }
 }
 
-fn reason(input: &Object) -> Result<MoneyReason, Refusal> {
+pub(crate) fn reason(input: &Object) -> Result<MoneyReason, Refusal> {
     match input.get("reason") {
         Some(Value::Str(s)) => MoneyReason::parse(s)
             .map_err(|_| invalid("reason must be 1 to 48 characters of a-z, 0-9, ., _ or -")),
@@ -522,13 +532,13 @@ fn reason(input: &Object) -> Result<MoneyReason, Refusal> {
     }
 }
 
-fn character(input: &Object, key: &str) -> Result<Option<CharacterId>, Refusal> {
+pub(crate) fn character(input: &Object, key: &str) -> Result<Option<CharacterId>, Refusal> {
     text(input, key, "a character ID must be a string")?
         .map(|s| CharacterId::parse(s).map_err(|_| invalid("a character ID is not valid")))
         .transpose()
 }
 
-fn group(input: &Object, key: &str) -> Result<Option<GroupId>, Refusal> {
+pub(crate) fn group(input: &Object, key: &str) -> Result<Option<GroupId>, Refusal> {
     text(input, key, "a group ID must be a string")?
         .map(|s| GroupId::parse(s).map_err(|_| invalid("a group ID is not valid")))
         .transpose()
@@ -734,26 +744,19 @@ pub fn resource_command(
     .into())
 }
 
-/// The budget filter: `money.pay` takes the calling resource's configured
-/// budget, or is `FORBIDDEN` without one, before any work is queued.
-pub fn budgeted(mut command: Command, resource: Option<&Resource>) -> Result<Command, Refusal> {
+/// The budget filter: `money.pay` and `money.payAny` take the calling
+/// resource's configured budget, one for both. Without one they have no
+/// limit: the grant alone decides who may pay.
+pub fn budgeted(mut command: Command, resource: Option<&Resource>) -> Command {
     if let Command::Money(m) = &mut command
-        && let MoneyCommand::Call {
-            call: MoneyCall::Pay(_, budget),
-            ..
-        } = m.as_mut()
+        && let MoneyCommand::Call { call, .. } | MoneyCommand::ResourceCall { call, .. } =
+            m.as_mut()
+        && let MoneyCall::Pay(_, budget) | MoneyCall::PayAny(_, budget) = call
     {
-        match resource.and_then(|r| r.budgets.pay.as_ref()) {
-            Some(b) => *budget = Some(b.budget),
-            None => {
-                return Err(Refusal::new(
-                    ErrorCode::Forbidden,
-                    "the resource has no money budget ([resources.<name>.budgets])",
-                ));
-            }
-        }
+        let own = resource.and_then(|r| r.budgets.pay.as_ref());
+        *budget = Some(own.map_or_else(Budget::default, |b| b.budget));
     }
-    Ok(command)
+    command
 }
 
 /// The wire `value` of a money read, or `None` for another response.

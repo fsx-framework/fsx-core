@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Group definitions and their versioned policy.
 //!
-//! A definition has a label, contiguous grades from 0 and a manager
-//! threshold that names one of them. The operator's configuration is the
+//! A definition has a label, contiguous grades from 0 and, unless no grade
+//! manages the group, a manager threshold that names one of them. The operator's configuration is the
 //! wanted policy; the world stores the applied one. [`plan`] turns the
 //! difference into ordered changes, and refuses any change that would drop
 //! a grade or a group that still has members: those need a migration that
@@ -23,8 +23,11 @@ pub const MAX_GRADES: usize = 256;
 pub struct GroupDef {
     pub id: GroupId,
     pub label: Label,
-    pub manager_min_grade: Grade,
+    /// `None`: no grade manages the group.
+    pub manager_min_grade: Option<Grade>,
     grades: Vec<Label>,
+    /// The highest grade.
+    top: Grade,
     /// `job` unless configured.
     pub kind: GroupType,
     /// Members start on duty when this is their job.
@@ -34,13 +37,14 @@ pub struct GroupDef {
 impl GroupDef {
     /// Validate a definition. `grades` may come in any order but must hold
     /// every number from 0 to its highest grade exactly once, and the
-    /// manager threshold must be one of them.
+    /// manager threshold, when there is one, must be one of them.
     pub fn new(
         id: GroupId,
         label: Label,
-        manager_min_grade: Grade,
+        manager_min_grade: impl Into<Option<Grade>>,
         grades: Vec<(u32, Label)>,
     ) -> Result<GroupDef, GroupError> {
+        let manager_min_grade = manager_min_grade.into();
         if grades.is_empty() {
             return Err(GroupError::NoGrades);
         }
@@ -61,7 +65,10 @@ impl GroupDef {
             .into_iter()
             .collect::<Option<_>>()
             .ok_or(GroupError::GradeGap)?;
-        if usize::from(manager_min_grade.get()) >= grades.len() {
+        let top = u32::try_from(grades.len() - 1)
+            .map_err(|_| GroupError::Grade)
+            .and_then(Grade::new)?;
+        if manager_min_grade.is_some_and(|m| m > top) {
             return Err(GroupError::ManagerGrade);
         }
         Ok(GroupDef {
@@ -69,6 +76,7 @@ impl GroupDef {
             label,
             manager_min_grade,
             grades,
+            top,
             kind: GroupType::job(),
             default_duty: false,
         })
@@ -102,7 +110,13 @@ impl GroupDef {
 
     /// Whether a member at `grade` may manage this group.
     pub fn may_manage(&self, grade: Grade) -> bool {
-        grade >= self.manager_min_grade
+        self.manager_min_grade.is_some_and(|m| grade >= m)
+    }
+
+    /// The manager grade a world stores: the highest grade for a group
+    /// that no grade manages, which the stored policy digest tells apart.
+    pub fn stored_manager(&self) -> Grade {
+        self.manager_min_grade.unwrap_or(self.top)
     }
 }
 
@@ -158,7 +172,8 @@ impl Policy {
     }
 
     /// A canonical text of the whole policy, the input to its revision
-    /// digest: `[[id, label, managerMinGrade, [grade labels...]], ...]`.
+    /// digest: `[[id, label, managerMinGrade, [grade labels...]], ...]`,
+    /// `null` for a group that no grade manages.
     pub fn canonical(&self) -> String {
         let mut out = String::from("[");
         for (i, d) in self.groups.values().enumerate() {
@@ -169,7 +184,10 @@ impl Policy {
             out.push_str(&quote(d.id.as_str()));
             out.push(',');
             out.push_str(&quote(d.label.as_str()));
-            out.push_str(&format!(",{},[", d.manager_min_grade.get()));
+            match d.manager_min_grade {
+                Some(m) => out.push_str(&format!(",{},[", m.get())),
+                None => out.push_str(",null,["),
+            }
             for (j, g) in d.grades.iter().enumerate() {
                 if j > 0 {
                     out.push(',');
@@ -315,14 +333,14 @@ pub fn plan(
             });
         }
         if new.label != old.label
-            || new.manager_min_grade != old.manager_min_grade
+            || new.stored_manager() != old.stored_manager()
             || new.kind != old.kind
             || new.default_duty != old.default_duty
         {
             additions.push(PolicyChange::UpdateGroup {
                 group: new.id.clone(),
                 label: new.label.clone(),
-                manager_min_grade: new.manager_min_grade,
+                manager_min_grade: new.stored_manager(),
                 kind: new.kind.clone(),
                 default_duty: new.default_duty,
             });

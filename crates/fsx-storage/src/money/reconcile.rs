@@ -38,7 +38,8 @@ pub const CHECKS: &[(&str, &str)] = &[
         "SELECT CAST(r.sequence AS TEXT) FROM operation_receipts r \
          LEFT JOIN ledger_transactions t ON t.key_id = r.key_id \
          WHERE r.status = 'committed' AND r.command IN ('money.move', 'money.pay', \
-           'money.charge', 'money.groupMove', 'invoice.pay') AND ( \
+           'money.charge', 'money.groupMove', 'invoice.pay', 'money.payAny', \
+           'money.chargeAny') AND ( \
            t.ledger_id IS NULL OR t.code <> 'transfer' OR t.sequence <> r.sequence \
            OR (SELECT count(*) FROM ledger_entries e WHERE e.ledger_id = t.ledger_id) <> 2 \
            OR (r.pruned_at IS NULL AND ( \
@@ -58,11 +59,14 @@ pub const CHECKS: &[(&str, &str)] = &[
              OR w.character_id IS NOT k.actor_id)) ORDER BY t.sequence",
     ),
     (
+        // Every payment to a character has one row; a `money.payAny` into a
+        // group account has none.
         "paymentsMatchTheirLedger",
         "SELECT p.ledger_id FROM money_payments p \
          LEFT JOIN ledger_transactions t ON t.ledger_id = p.ledger_id \
          LEFT JOIN operation_receipts r ON r.key_id = p.key_id \
-         WHERE t.ledger_id IS NULL OR t.key_id IS NOT p.key_id OR r.command IS NOT 'money.pay' \
+         WHERE t.ledger_id IS NULL OR t.key_id IS NOT p.key_id \
+           OR coalesce(r.command, '') NOT IN ('money.pay', 'money.payAny') \
            OR r.status IS NOT 'committed' \
            OR NOT EXISTS (SELECT 1 FROM ledger_entries e JOIN wallets w ON w.wallet_id = e.wallet_id \
              WHERE e.ledger_id = p.ledger_id AND w.owner_kind = 'clearing' AND e.amount = -p.amount) \
@@ -70,14 +74,49 @@ pub const CHECKS: &[(&str, &str)] = &[
              WHERE e.ledger_id = p.ledger_id AND w.owner_kind = 'character' \
              AND w.character_id = p.character_id AND w.kind = p.kind AND e.amount = p.amount) \
          UNION ALL SELECT CAST(r.sequence AS TEXT) FROM operation_receipts r \
-         WHERE r.command = 'money.pay' AND r.status = 'committed' \
-           AND (SELECT count(*) FROM money_payments p WHERE p.key_id = r.key_id) <> 1",
+         WHERE r.command IN ('money.pay', 'money.payAny') AND r.status = 'committed' \
+           AND (SELECT count(*) FROM money_payments p WHERE p.key_id = r.key_id) <> \
+             (SELECT count(*) FROM ledger_transactions t \
+              JOIN ledger_entries e ON e.ledger_id = t.ledger_id \
+              JOIN wallets w ON w.wallet_id = e.wallet_id \
+              WHERE t.key_id = r.key_id AND w.owner_kind = 'character' AND e.amount > 0)",
+    ),
+    (
+        // `money.payAny` and `money.chargeAny` run in their
+        // resource's scope and move the intent's amount and kind between
+        // its holder and issuance, the sink or `toGroup`.
+        "resourceMoneyCallsMatchTheirIntents",
+        "SELECT CAST(r.sequence AS TEXT) FROM operation_receipts r \
+         JOIN operation_keys k ON k.key_id = r.key_id \
+         LEFT JOIN ledger_transactions t ON t.key_id = r.key_id \
+         WHERE r.command IN ('money.payAny', 'money.chargeAny') AND ( \
+           k.actor_id IS NOT ('resource:' || k.resource) \
+           OR (r.status = 'committed' AND (SELECT count(*) FROM ledger_entries e \
+             JOIN wallets w ON w.wallet_id = e.wallet_id WHERE e.ledger_id = t.ledger_id \
+             AND ((r.command = 'money.payAny' AND ((e.amount < 0 AND w.owner_kind = 'clearing') \
+                 OR (e.amount > 0 AND w.owner_kind IN ('character', 'group')))) \
+               OR (r.command = 'money.chargeAny' \
+                 AND ((e.amount < 0 AND w.owner_kind IN ('character', 'group')) \
+                   OR (e.amount > 0 AND w.owner_kind IN ('group', 'sink')))))) <> 2) \
+           OR (r.status = 'committed' AND r.pruned_at IS NULL AND ( \
+             t.reason IS NOT json_extract(r.intent, '$[6]') \
+             OR NOT EXISTS (SELECT 1 FROM ledger_entries e JOIN wallets w \
+               ON w.wallet_id = e.wallet_id WHERE e.ledger_id = t.ledger_id \
+               AND w.owner_kind = json_extract(r.intent, '$[2]') \
+               AND coalesce(w.character_id, w.group_id) = json_extract(r.intent, '$[3]') \
+               AND w.kind = json_extract(r.intent, '$[4]') \
+               AND e.amount = CAST(json_extract(r.intent, '$[5]') AS INTEGER) \
+                 * (CASE r.command WHEN 'money.payAny' THEN 1 ELSE -1 END)) \
+             OR (r.command = 'money.chargeAny' AND NOT EXISTS (SELECT 1 FROM ledger_entries e \
+               JOIN wallets w ON w.wallet_id = e.wallet_id WHERE e.ledger_id = t.ledger_id \
+               AND e.amount > 0 AND w.group_id IS json_extract(r.intent, '$[7]')))))) \
+         ORDER BY r.sequence",
     ),
     (
         "chargesPayAGroupOrTheSink",
         "SELECT t.ledger_id FROM ledger_transactions t \
-         JOIN operation_receipts r ON r.key_id = t.key_id WHERE r.command = 'money.charge' \
-         AND NOT EXISTS (SELECT 1 FROM ledger_entries e JOIN wallets w ON w.wallet_id = e.wallet_id \
+         JOIN operation_receipts r ON r.key_id = t.key_id \
+         WHERE r.command IN ('money.charge', 'money.chargeAny') AND NOT EXISTS (SELECT 1 FROM ledger_entries e JOIN wallets w ON w.wallet_id = e.wallet_id \
            WHERE e.ledger_id = t.ledger_id AND e.amount > 0 AND w.owner_kind IN ('group', 'sink')) \
          ORDER BY t.sequence",
     ),
@@ -89,6 +128,7 @@ pub const CHECKS: &[(&str, &str)] = &[
          JOIN ledger_transactions t ON t.ledger_id = e.ledger_id \
          LEFT JOIN operation_receipts r ON r.key_id = t.key_id \
          WHERE w.owner_kind = 'sink' AND (e.amount < 0 OR (r.command IS NOT 'money.charge' \
+           AND r.command IS NOT 'money.chargeAny' \
            AND NOT (r.command = 'invoice.pay' AND EXISTS (SELECT 1 FROM invoices i \
              WHERE i.ledger_id = t.ledger_id AND i.issuer IS NOT NULL AND i.group_id IS NULL))))",
     ),

@@ -29,6 +29,9 @@ reserve_mib = 2048
 listen = "127.0.0.1:32140"
 credential_profile = "demo-local"
 wire_versions = ["1.0"]
+# Answer simple money, item and data changes at once and save them right
+# after. Off: a script waits until each change is on disk.
+# quick_calls = true
 
 # The starter character selector.
 [resources.character_selector]
@@ -50,8 +53,8 @@ max_memberships = 1
 label = "Emergency Medical Services"
 manager_min_grade = 2
 # A group account in the default kind, viewed, withdrawn from and invoiced for
-# by supervisors (account_min_grade defaults to manager_min_grade); any member
-# deposits.
+# by supervisors (account_min_grade defaults to manager_min_grade, and is
+# required without one); any member deposits.
 account = true
 # Medics start their shift on duty.
 default_duty = true
@@ -127,10 +130,10 @@ offers = ["pier.water"]
 [economy]
 currency = "USD"
 minor_digits = 2
-# Lets `money open` issue opening balances up to 10,000.00 in total.
-# Without it the floor is "0" and nothing can be issued. Payroll from
-# issuance and money.pay draw on the same floor.
-clearing_floor = "-1000000"
+# The most new money the server can ever make, as a negative number in minor
+# units. This line would stop at 10,000.00 in total. Without it there is no
+# limit; "0" allows none.
+# clearing_floor = "-1000000"
 # Account kinds. `balance` and money.balance keep meaning the default kind;
 # the first start records it, and it never changes.
 default_account = "bank"
@@ -215,13 +218,13 @@ grants = ["inventory.read", "inventory.transfer", "inventory.drop", "inventory.g
 stashes = ["pier_locker", "motel_locker"]
 
 # bank_ui is the policy name for a banking, billing or job-pay resource you
-# write; no example ships one. money.pay issues money only within its
-# budgets (minor units per rolling hour and per call).
+# write; no example ships one. money.pay issues money without a limit. To
+# set one, in minor units, use one or both of:
+# budgets = { pay_per_hour = "100000", pay_per_call = "5000" }
 [resources.bank_ui]
 requires = ["economy"]
 grants = ["money.read", "money.transfer", "money.move", "money.pay", "money.charge",
           "invoice.send", "invoice.pay", "operation.read", "operation.resolve"]
-budgets = { pay_per_hour = "100000", pay_per_call = "5000" }
 
 # Needs that decay while the character is selected, in whole points per hour
 # (values are kept in thousandths).

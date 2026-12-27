@@ -57,6 +57,7 @@
         // Other namespaces this resource may read via data.get or receive
         // `character.data` hints for.
         dataRead: [],
+        decides: [],
         registered: false,
         denied: null,
         attempts: 0,
@@ -122,6 +123,8 @@
           entry.grants = r.value.grants;
           entry.stashes = stashList(r.value.stashes);
           entry.dataRead = dataReadList(r.value.dataRead);
+          // Methods the adapter may answer itself for it.
+          entry.decides = dataReadList(r.value.decides);
           mark('register', { resource: name, ok: true });
           // `ready`, when given, loads what this registration needs first
           // (the group catalog); the registration settles after.

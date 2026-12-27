@@ -45,7 +45,7 @@
 
 ---@class FSXCharacter
 ---@field characterId string
----@field slot integer 1 to 4
+---@field slot integer 1 up to the slots of the account
 ---@field displayName string
 
 ---@class FSXReceipt
@@ -155,7 +155,7 @@
 ---@field heightCm? integer 120 to 220
 
 ---@class FSXCreateInput
----@field slot integer 1 to 4
+---@field slot integer 1 up to the slots of the account
 ---@field displayName? string 1-48 characters, trimmed, no control characters
 ---@field profile? FSXProfileInput
 
@@ -763,7 +763,7 @@ FSX.client = {}
 
 --- The local player's own fields the client SDK can hold, as far as
 --- `[adapter] client_fields` names them.
----@alias FSXClientField 'profile'|'job'|'groups'|'balance'|'accounts'|'status'|'session'|'inventory'
+---@alias FSXClientField 'profile'|'job'|'groups'|'balance'|'accounts'|'status'|'session'|'inventory'|'licenses'
 
 --- The client `inventory` field: the bag summary, with the bag's version and
 --- stacks when the adapter tracks bags.
@@ -1516,7 +1516,7 @@ function FSX.groups.setPrimaryAny(input, operationId, callback) end
 ---@class FSXCatalogGroup
 ---@field label string
 ---@field type string
----@field managerMinGrade integer
+---@field managerMinGrade? integer nil: no grade manages the group.
 ---@field defaultDuty boolean
 ---@field account boolean
 ---@field accountMinGrade? integer
@@ -1598,8 +1598,9 @@ function FSX.money.transfer(actor, input, operationId, callback) end
 ---@return FSXError? err
 function FSX.money.move(actor, input, operationId, callback) end
 
---- Durable. Requires money.pay and `[resources.<name>.budgets]` (otherwise
---- FORBIDDEN); beyond a budget the receipt is declined BUDGET_EXCEEDED.
+--- Durable. Requires money.pay. Beyond the limits of
+--- `[resources.<name>.budgets]`, if there are any, the receipt is declined
+--- BUDGET_EXCEEDED.
 --- Async.
 ---@param actor FSXActor
 ---@param input FSXPayInput
@@ -1646,6 +1647,51 @@ function FSX.money.groupBalance(actor, groupId, callback) end
 ---@return FSXReceipt? receipt
 ---@return FSXError? err
 function FSX.money.groupMove(actor, input, operationId, callback) end
+
+---@class FSXPayAnyInput Exactly one of characterId and groupId.
+---@field characterId? string
+---@field groupId? string A group with an account.
+---@field kind? string An account kind; the default kind when absent.
+---@field amount string Minor units, a decimal string.
+---@field reason string 1-48 of a-z 0-9 . _ -
+
+---@class FSXChargeAnyInput: FSXPayAnyInput
+---@field toGroup? string A group with an account; without it, the sink.
+
+---@class FSXAnyBalance
+---@field characterId? string
+---@field groupId? string
+---@field accounts table<string, string> Minor units per kind; a group has only the default kind.
+---@field defaultAccount string
+---@field currency string
+
+--- Durable, resource-level. Requires money.pay_any. Beyond the limits of
+--- `[resources.<name>.budgets]`, if there are any, the receipt is declined
+--- BUDGET_EXCEEDED; FSX.money.pay counts against the same ones. A deleted character is declined
+--- RECIPIENT_UNAVAILABLE. Async.
+---@param input FSXPayAnyInput
+---@param operationId string From FSX.operation.new(nil).
+---@param callback? fun(receipt: FSXReceipt?, err: FSXError?)
+---@return FSXReceipt? receipt
+---@return FSXError? err
+function FSX.money.payAny(input, operationId, callback) end
+
+--- Durable, resource-level. Requires money.charge_any. Declined
+--- INSUFFICIENT_FUNDS beyond the kind's floor, or zero for a group. Async.
+---@param input FSXChargeAnyInput
+---@param operationId string From FSX.operation.new(nil).
+---@param callback? fun(receipt: FSXReceipt?, err: FSXError?)
+---@return FSXReceipt? receipt
+---@return FSXError? err
+function FSX.money.chargeAny(input, operationId, callback) end
+
+--- Resource-level. Requires money.read_any. A character online or not, or
+--- a group account. Async.
+---@param input { characterId?: string, groupId?: string }
+---@param callback? fun(balance: FSXAnyBalance?, err: FSXError?)
+---@return FSXAnyBalance? balance
+---@return FSXError? err
+function FSX.money.balanceAny(input, callback) end
 
 --- Durable. Requires invoice.send. The result has invoiceId and status
 --- 'open'; at most 50 open invoices per recipient. Async.
@@ -2220,7 +2266,7 @@ function FSX.character.setSlots(input, operationId, callback) end
 ---@class FSXGrantInput
 ---@field characterId? string Another active character's bag; default the actor's.
 ---@field itemId string
----@field quantity integer
+---@field quantity integer 1-100 per call.
 ---@field metadata? table Unique items only: at most 1 KiB, keys a-z 0-9 _, nested at most 2 deep.
 ---@field reason string 1-48 characters of a-z 0-9 . _ -
 
@@ -2238,7 +2284,7 @@ function FSX.character.setSlots(input, operationId, callback) end
 ---@field characterId? string
 ---@field slot integer
 ---@field itemId string
----@field quantity integer
+---@field quantity integer 1-100 per call.
 ---@field expectedVersion string|integer The bag version as last listed.
 ---@field reason string 1-48 characters of a-z 0-9 . _ -
 ---@field instanceId? string Names a unique stack.
@@ -2305,7 +2351,7 @@ function FSX.inventory.setMetadata(actor, input, operationId, callback) end
 ---@class FSXTakeItemInput
 ---@field characterId? string Default: the actor.
 ---@field itemId string
----@field quantity integer
+---@field quantity integer 1-100 per call.
 ---@field metadata? table Unique items: instances holding every key.
 ---@field reason string 1-48 characters of a-z 0-9 . _ -
 
@@ -2340,6 +2386,61 @@ function FSX.inventory.setMetadata(actor, input, operationId, callback) end
 ---@return FSXReceipt? receipt
 ---@return FSXError? err
 function FSX.inventory.takeItem(actor, input, operationId, callback) end
+
+---@class FSXGrantToInput
+---@field container FSXContainerRef A stash this resource defined, or a vehicle part.
+---@field itemId string
+---@field quantity integer 1-100 per call, at most 16 of a unique item.
+---@field metadata? table Unique items only.
+---@field reason string 1-48 characters of a-z 0-9 . _ -
+
+---@class FSXTakeFromInput
+---@field container FSXContainerRef A stash this resource defined, or a vehicle part.
+---@field itemId string
+---@field quantity integer 1-100 per call.
+---@field slot? integer Only this slot.
+---@field metadata? table Unique items: instances holding every key.
+---@field reason string 1-48 characters of a-z 0-9 . _ -
+
+---@class FSXContainerChangeResult
+---@field container FSXContainerRef
+---@field itemId string
+---@field quantity integer
+---@field version string The container's new version.
+---@field instanceIds? string[]
+---@field metadata? table The metadata of granted unique items.
+
+--- Durable, resource-level. Requires inventory.grant_container
+--- and a `grant_items_per_hour` entry for the item, one budget with
+--- FSX.inventory.grant; a vehicle part also requires vehicle.read.
+--- FORBIDDEN for a stash another resource or the configuration defined.
+--- Declined BUDGET_EXCEEDED or NO_CAPACITY. The result is an
+--- FSXContainerChangeResult. Async.
+---@param input FSXGrantToInput
+---@param operationId string From FSX.operation.new(nil).
+---@param callback? fun(receipt: FSXReceipt?, err: FSXError?)
+---@return FSXReceipt? receipt
+---@return FSXError? err
+function FSX.inventory.grantTo(input, operationId, callback) end
+
+--- Durable, resource-level. Requires inventory.take_container; containers as
+--- for FSX.inventory.grantTo. Declined OUT_OF_STOCK, or LIMIT_EXCEEDED past
+--- 16 instances. The result is an FSXContainerChangeResult. Async.
+---@param input FSXTakeFromInput
+---@param operationId string From FSX.operation.new(nil).
+---@param callback? fun(receipt: FSXReceipt?, err: FSXError?)
+---@return FSXReceipt? receipt
+---@return FSXError? err
+function FSX.inventory.takeFrom(input, operationId, callback) end
+
+--- One page of a stash this resource defined or of a vehicle part. Requires
+--- inventory.read_container, and vehicle.read for a vehicle part. Async.
+---@param container FSXContainerRef
+---@param cursor? string
+---@param callback? fun(page: FSXContainerPage?, err: FSXError?)
+---@return FSXContainerPage? page
+---@return FSXError? err
+function FSX.inventory.listContainer(container, cursor, callback) end
 
 --- Durable. Requires inventory.capacity. Declined LIMIT_EXCEEDED below the
 --- bag's contents. The result is an FSXBagLimitResult. Async.
@@ -2443,7 +2544,7 @@ function FSX.vehicles.list(actor, cursor, callback) end
 function FSX.vehicles.get(input, callback) end
 
 --- Durable. Requires vehicle.register and a `vehicles_per_hour` entry for the
---- model (FORBIDDEN without one). Declined BUDGET_EXCEEDED past the budget,
+--- model or `*` (FORBIDDEN without one). Declined BUDGET_EXCEEDED past the budget,
 --- RECIPIENT_UNAVAILABLE for an inactive owner, LIMIT_EXCEEDED when no plate
 --- is free. The result is an FSXVehicleRegistered. Async.
 ---@param actor FSXActor
@@ -2467,8 +2568,11 @@ function FSX.vehicles.register(actor, input, operationId, callback) end
 ---@return FSXError? err
 function FSX.vehicles.setStored(actor, input, operationId, callback) end
 
---- Durable. Requires vehicle.update. The result is an FSXVehicleChanged. Async.
----@param actor FSXActor
+--- Durable. Requires vehicle.update; the owner or a key holder. With a nil
+--- actor it is resource-level, for any vehicle, and also requires
+--- vehicle.update_any; the receipt is this resource's
+--- (FSX.operation.new(nil)). The result is an FSXVehicleChanged. Async.
+---@param actor FSXActor?
 ---@param input FSXVehiclePropsInput
 ---@param operationId string
 ---@param callback? fun(receipt: FSXReceipt?, err: FSXError?)
@@ -2520,6 +2624,47 @@ function FSX.vehicles.setKeys(actor, input, operationId, callback) end
 ---@return FSXReceipt? receipt
 ---@return FSXError? err
 function FSX.vehicles.setPlate(input, operationId, callback) end
+
+---@class FSXRegisterAnyVehicleInput
+---@field characterId? string Exactly one of characterId and groupId.
+---@field groupId? string
+---@field minGrade? integer With groupId: the grade members need, 0-255.
+---@field model string 1-32 characters of a-z 0-9 _.
+---@field plate? string 1-8 capitals, digits or inner spaces; default one from the pattern.
+---@field props? table At most 4 KiB of JSON.
+---@field class? string A configured storage class; default `default`.
+---@field stored? string Default `garage:<first configured garage>`.
+
+---@class FSXVehicleTransferAnyInput
+---@field vehicleId string
+---@field toCharacterId? string Exactly one of toCharacterId and toGroupId.
+---@field toGroupId? string
+---@field minGrade? integer With toGroupId: the grade members need, 0-255.
+---@field expectedVersion string|integer
+---@field reason string 1-64 characters of a-z 0-9 . _ -
+
+--- Durable, resource-level. Requires vehicle.register_any and
+--- a `vehicles_per_hour` entry for the model or `*` (FORBIDDEN without one).
+--- Declined RECIPIENT_UNAVAILABLE for a deleted character, BUDGET_EXCEEDED
+--- past the budget, SLOT_TAKEN for a plate in use, LIMIT_EXCEEDED when no
+--- plate is free. The result is an FSXVehicleRegistered. Async.
+---@param input FSXRegisterAnyVehicleInput
+---@param operationId string From FSX.operation.new(nil).
+---@param callback? fun(receipt: FSXReceipt?, err: FSXError?)
+---@return FSXReceipt? receipt
+---@return FSXError? err
+function FSX.vehicles.registerAny(input, operationId, callback) end
+
+--- Durable, resource-level. Requires vehicle.transfer_any. Clears the keys.
+--- Declined STATE_CHANGED for a stale version, RECIPIENT_UNAVAILABLE for a
+--- deleted character or the owner it already has. The result is an
+--- FSXVehicleChanged. Async.
+---@param input FSXVehicleTransferAnyInput
+---@param operationId string From FSX.operation.new(nil).
+---@param callback? fun(receipt: FSXReceipt?, err: FSXError?)
+---@return FSXReceipt? receipt
+---@return FSXError? err
+function FSX.vehicles.transferAny(input, operationId, callback) end
 
 --- Durable, resource-level: the vehicle leaves every read. Requires
 --- vehicle.deregister. Async.

@@ -326,11 +326,17 @@ pub fn resource_command(
         }
         "vehicle.get"
         | "vehicle.setStored"
+        | "vehicle.setProps"
+        | "vehicle.transferAny"
+        | "vehicle.registerAny"
         | "vehicle.setPlate"
         | "vehicle.deregister"
         | "vehicles.listByOwner"
         | "vehicles.listOut" => {
             crate::vehicles::resource_command(method, resource, input, operation)
+        }
+        "inventory.grantTo" | "inventory.takeFrom" | "inventory.listContainer" => {
+            crate::container_items::command(method, resource, input, operation)
         }
         "stash.define" | "stash.remove" => {
             crate::stashes_ext::resource_command(method, resource, input, operation)
@@ -344,6 +350,9 @@ pub fn resource_command(
         }
         "invoice.createAny" | "invoice.cancelAny" => {
             crate::money_ext::resource_command(method, resource, input, operation)
+        }
+        "money.payAny" | "money.chargeAny" | "money.balanceAny" => {
+            crate::money_any::command(method, resource, input, operation)
         }
         m if crate::identity_admin::METHODS.contains(&m)
             && !matches!(m, "data.getAccount" | "data.setAccount") =>

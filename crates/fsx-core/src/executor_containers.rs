@@ -20,6 +20,7 @@ use crate::containers::ContainerEvent;
 use crate::outcome::Fault;
 use crate::projection::Fields;
 use crate::storage::{Actor, Scope, Storage};
+use fsx_domain::container_items::{GrantTo, TakeFrom};
 use fsx_domain::containers::{ContainerRef, DropId, DropStack, GiveStack, TransferStack};
 use fsx_domain::groups::GroupId;
 use fsx_domain::stashes::{DefineStash, RemoveStash};
@@ -79,6 +80,26 @@ pub enum ContainerCommand {
         operation: OperationId,
         input: RemoveStash,
     },
+    /// `inventory.listContainer`, resource-level.
+    ListOwn {
+        resource: ResourceName,
+        container: ContainerRef,
+        cursor: Option<String>,
+    },
+    /// `inventory.grantTo`, resource-level, with the resource's hourly
+    /// budget for the item.
+    GrantTo {
+        resource: ResourceName,
+        operation: OperationId,
+        input: GrantTo,
+        budget: u32,
+    },
+    /// `inventory.takeFrom`, resource-level.
+    TakeFrom {
+        resource: ResourceName,
+        operation: OperationId,
+        input: TakeFrom,
+    },
 }
 
 impl ContainerCommand {
@@ -91,6 +112,8 @@ impl ContainerCommand {
                 | ContainerCommand::Expire
                 | ContainerCommand::DefineStash { .. }
                 | ContainerCommand::RemoveStash { .. }
+                | ContainerCommand::GrantTo { .. }
+                | ContainerCommand::TakeFrom { .. }
         ) || matches!(self, ContainerCommand::Guarded { command, .. } if command.mutates())
     }
 
@@ -106,6 +129,9 @@ impl ContainerCommand {
             ContainerCommand::Guarded { command, .. } => command.label(),
             ContainerCommand::DefineStash { .. } => "stash.define",
             ContainerCommand::RemoveStash { .. } => "stash.remove",
+            ContainerCommand::ListOwn { .. } => "inventory.listContainer",
+            ContainerCommand::GrantTo { .. } => "inventory.grantTo",
+            ContainerCommand::TakeFrom { .. } => "inventory.takeFrom",
         }
     }
 
@@ -271,6 +297,42 @@ impl<S: Storage> Worker<S> {
             } => {
                 let scope = super::session_checks::resource_scope(resource, operation);
                 let a = self.storage.remove_stash(&scope, &self.era, &input, now)?;
+                Ok(answer(a))
+            }
+            ContainerCommand::ListOwn {
+                resource,
+                container,
+                cursor,
+            } => crate::containers::list_own(
+                &mut self.storage,
+                &resource,
+                &container,
+                cursor.as_deref(),
+                now,
+            ),
+            ContainerCommand::GrantTo {
+                resource,
+                operation,
+                input,
+                budget,
+            } => {
+                let scope = super::session_checks::resource_scope(resource, operation);
+                let (a, changed) = self
+                    .storage
+                    .grant_to_container(&scope, &self.era, &input, budget, now)?;
+                self.publish_containers(changed);
+                Ok(answer(a))
+            }
+            ContainerCommand::TakeFrom {
+                resource,
+                operation,
+                input,
+            } => {
+                let scope = super::session_checks::resource_scope(resource, operation);
+                let (a, changed) = self
+                    .storage
+                    .take_from_container(&scope, &self.era, &input, now)?;
+                self.publish_containers(changed);
                 Ok(answer(a))
             }
         }

@@ -42,18 +42,25 @@ pub(crate) fn grade_from(n: i64) -> Option<Grade> {
 }
 
 /// One membership row: group, grade, labels, type, manager grade, duty.
-type MembershipRow = (String, i64, String, String, String, i64, bool);
+type MembershipRow = (String, i64, String, String, String, Option<i64>, bool);
+
+/// A stored manager grade, `None` when no grade manages the group.
+fn manager_from(n: Option<i64>) -> Result<Option<Grade>, Fault> {
+    n.map(|n| grade_from(n).ok_or_else(|| bad("manager grade")))
+        .transpose()
+}
 
 /// The character's memberships in group order and its primary groups.
 pub(crate) fn read_state(conn: &Connection, character: &str) -> Result<GroupState, Fault> {
     let mut stmt = conn
-        .prepare_cached(
-            "SELECT m.group_id, m.grade, d.label, g.label, d.group_type, d.manager_min_grade, \
-             d.default_duty FROM character_groups m \
+        .prepare_cached(concat!(
+            "SELECT m.group_id, m.grade, d.label, g.label, d.group_type, ",
+            crate::unmanaged::column!(),
+            ", d.default_duty FROM character_groups m \
              JOIN group_definitions d ON d.group_id = m.group_id \
              JOIN group_grades g ON g.group_id = m.group_id AND g.grade = m.grade \
-             WHERE m.character_id = ?1 ORDER BY m.group_id",
-        )
+             WHERE m.character_id = ?1 ORDER BY m.group_id"
+        ))
         .map_err(integrity)?;
     let rows: Vec<MembershipRow> = stmt
         .query_map([character], |r| {
@@ -79,7 +86,7 @@ pub(crate) fn read_state(conn: &Connection, character: &str) -> Result<GroupStat
                 label: Label::parse(&label).map_err(|_| bad("group label"))?,
                 grade_label: Label::parse(&grade_label).map_err(|_| bad("grade label"))?,
                 kind: GroupType::parse(&kind).map_err(|_| bad("group type"))?,
-                manager_min_grade: grade_from(manager).ok_or_else(|| bad("manager grade"))?,
+                manager_min_grade: manager_from(manager)?,
                 default_duty: duty,
             })
         })
@@ -271,10 +278,13 @@ pub(crate) fn active(conn: &Connection, character: &str) -> Result<bool, Fault> 
 
 /// The stored definition of `group`, or None if it is not defined.
 pub(crate) fn definition(conn: &Connection, group: &GroupId) -> Result<Option<GroupDef>, Fault> {
-    let head: Option<(String, i64, String, bool)> = conn
+    let head: Option<(String, Option<i64>, String, bool)> = conn
         .query_row_cached(
-            "SELECT label, manager_min_grade, group_type, default_duty FROM group_definitions \
-             WHERE group_id = ?1",
+            concat!(
+                "SELECT d.label, ",
+                crate::unmanaged::column!(),
+                ", d.group_type, d.default_duty FROM group_definitions d WHERE d.group_id = ?1"
+            ),
             [group.as_str()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
@@ -303,7 +313,7 @@ pub(crate) fn definition(conn: &Connection, group: &GroupId) -> Result<Option<Gr
     GroupDef::new(
         group.clone(),
         Label::parse(&label).map_err(|_| bad("group label"))?,
-        grade_from(manager).ok_or_else(|| bad("manager grade"))?,
+        manager_from(manager)?,
         grades,
     )
     .map(|d| Some(d.typed(kind, duty)))

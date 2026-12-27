@@ -171,6 +171,11 @@ pub enum Inbound {
         input: Object,
         operation: Option<OperationId>,
     },
+    /// A change the adapter already answered.
+    Decided {
+        req: Req,
+        call: crate::link::decided::Decided,
+    },
 }
 
 fn request(obj: &Object) -> R<Req> {
@@ -365,6 +370,36 @@ pub fn parse_link(obj: &Object, epoch: &str, link: &str) -> R<Inbound> {
                 method: field(obj, "method")?,
                 input,
                 operation: optional(obj, "operationId")?,
+            }
+        }
+        "decided" => {
+            only(
+                obj,
+                &with(&[
+                    "requestId",
+                    "budgetMs",
+                    "resource",
+                    "characterId",
+                    "method",
+                    "input",
+                    "operationId",
+                    "sessionId",
+                ]),
+            )?;
+            let input = match obj.get("input") {
+                Some(Value::Obj(o)) => o.clone(),
+                _ => return bad("input must be an object"),
+            };
+            Inbound::Decided {
+                req: request(obj)?,
+                call: crate::link::decided::Decided {
+                    resource: field(obj, "resource")?,
+                    character: field(obj, "characterId")?,
+                    method: field(obj, "method")?,
+                    input,
+                    operation: optional(obj, "operationId")?,
+                    session: optional(obj, "sessionId")?,
+                },
             }
         }
         _ => return bad("unknown frame kind"),

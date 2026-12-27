@@ -27,6 +27,7 @@ use crate::storage::{Actor, Scope, Storage};
 use fsx_domain::groups::GroupId;
 use fsx_domain::joint::{JointAccountId, SetPayroll};
 use fsx_domain::money::AccountKind;
+use fsx_domain::money_any::MoneyHolder;
 use fsx_types::{CharacterId, ErrorCode, OperationId, ResourceName};
 
 /// `money` events per frame, and views per payroll change batch.
@@ -52,12 +53,16 @@ pub enum MoneyCommand {
     /// A group account's balance, for a member at its minimum grade.
     GroupBalance { at: At, group: GroupId },
     /// A resource-level money call in the resource's own scope
-    /// (`invoice.createAny`, `invoice.cancelAny`).
+    /// (`invoice.createAny`, `invoice.cancelAny`, `money.payAny`,
+    /// `money.chargeAny`).
     ResourceCall {
         resource: ResourceName,
         operation: OperationId,
         call: MoneyCall,
     },
+    /// `money.balanceAny`: a character's or a group account's balances,
+    /// resource-level.
+    BalanceAny { holder: MoneyHolder },
     /// One page of the ready character's received or sent invoices.
     Invoices {
         at: At,
@@ -104,6 +109,7 @@ impl MoneyCommand {
             MoneyCommand::ResourceCall { .. } => "money.resourceCall",
             MoneyCommand::History { .. } => "money.history",
             MoneyCommand::GroupBalance { .. } => "money.groupBalance",
+            MoneyCommand::BalanceAny { .. } => "money.balanceAny",
             MoneyCommand::Invoices { .. } => "invoice.list",
             MoneyCommand::Payroll => "payroll",
             MoneyCommand::SetPayroll { .. } => "money.setPayroll",
@@ -209,6 +215,12 @@ impl<S: Storage> Worker<S> {
                         balance,
                         currency,
                     },
+                    Err(r) => Response::Refused(r),
+                })
+            }
+            MoneyCommand::BalanceAny { holder } => {
+                Ok(match self.storage.holder_balances(&holder)? {
+                    Ok(b) => Response::Value(b.to_json()),
                     Err(r) => Response::Refused(r),
                 })
             }

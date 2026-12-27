@@ -303,24 +303,29 @@ pub(crate) const CHECKS: &[(&str, &str)] = &[
         "grantAndTakeMovementsHaveTheirReceipts",
         "SELECT CAST(m.movement_id AS TEXT) FROM stock_movements m \
          LEFT JOIN operation_receipts r ON r.key_id = m.key_id \
-         WHERE (m.reason GLOB 'grant:*' AND r.command IS NOT 'inventory.grant') \
+         WHERE (m.reason GLOB 'grant:*' \
+              AND r.command NOT IN ('inventory.grant', 'inventory.grantTo')) \
             OR (m.reason GLOB 'take:*' \
-              AND r.command NOT IN ('inventory.take', 'inventory.takeItem')) \
+              AND r.command NOT IN ('inventory.take', 'inventory.takeItem', 'inventory.takeFrom')) \
          ORDER BY m.movement_id",
     ),
     (
         // A budget spend belongs to a committed grant or registration of
-        // the same resource, of its subject.
+        // the same resource, of its subject: an item, a model, or `*` for
+        // a total over models.
         "grantSpendsMatchTheirReceipts",
         "SELECT CAST(g.spend_id AS TEXT) FROM grant_spends g \
          JOIN operation_keys k ON k.key_id = g.key_id \
          LEFT JOIN operation_receipts r ON r.key_id = g.key_id \
          WHERE r.status IS NOT 'committed' OR k.resource <> g.resource \
-           OR (g.budget = 'grant_items' AND r.command IS NOT 'inventory.grant') \
-           OR (g.budget = 'register_vehicles' AND (r.command IS NOT 'vehicle.register' \
+           OR (g.budget = 'grant_items' \
+             AND r.command NOT IN ('inventory.grant', 'inventory.grantTo')) \
+           OR (g.budget = 'register_vehicles' AND ( \
+             r.command NOT IN ('vehicle.register', 'vehicle.registerAny') \
              OR g.quantity <> 1 OR NOT EXISTS (SELECT 1 FROM vehicle_changes c \
                JOIN vehicles v ON v.vehicle_id = c.vehicle_id \
-               WHERE c.key_id = g.key_id AND c.action = 'register' AND v.model = g.subject))) \
+               WHERE c.key_id = g.key_id AND c.action = 'register' \
+                 AND g.subject IN (v.model, '*')))) \
          ORDER BY g.spend_id",
     ),
     (

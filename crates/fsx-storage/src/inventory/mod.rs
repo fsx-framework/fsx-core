@@ -13,6 +13,7 @@
 
 pub(crate) mod capacity;
 pub mod catalog;
+pub(crate) mod container_items;
 pub(crate) mod containers;
 pub mod drops;
 mod give;

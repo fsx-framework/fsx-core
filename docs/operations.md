@@ -115,6 +115,12 @@ fsx-server resources sync --config $CFG --resources server-data/resources --appl
 
 Restart the core afterwards. To set your own limits, write the resource's table in `fsx.toml` instead; a resource is defined in one place only.
 
+## Quick calls
+
+With [`quick_calls`](scripting.md#quick-calls) on, `fsx_core` keeps open changes in `.quick-calls.json` in its folder when it stops, and sends them at the next start. Do not delete the file or replace the folder while it holds entries, and start `fsx_core` once before `era rotate`: the core refuses changes of an earlier era.
+
+If the core refuses a change that was already answered, for example because its grant was removed meanwhile, the player's money and items go back to what the core has. The console then shows one line with the event `quick.refused`.
+
 ## Monitoring
 
 Alert on these:

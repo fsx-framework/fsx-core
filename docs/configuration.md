@@ -4,6 +4,7 @@ The core reads one TOML file, named with `--config`. [`packaging/fsx.example.tom
 
 - Unknown keys, duplicate keys and out-of-range values are refused, with the line and the rule.
 - Relative paths start at the folder that holds the file.
+- The file may be up to 1 MiB.
 - Changes take effect when the core restarts. Run `fsx-server check` first; it also shows what the next start will change in the world.
 - Money amounts are strings in minor units: `"12550"` is 125.50 with two minor digits.
 - IDs are 1–48 lowercase letters, digits, `.`, `_` or `-`, starting with a letter. Labels are 1–48 characters.
@@ -30,6 +31,7 @@ Definitions that are in use are protected. The core refuses to start if an item,
 | `listen` | required | Loopback `IP:port` |
 | `credential_profile` | required | Folder name under `credentials/` |
 | `wire_versions` | required | `["1.0"]` |
+| `quick_calls` | `false` | Answer simple changes of money, items and stored data at once and save them right after. See [Quick calls](scripting.md#quick-calls). |
 | `client_fields` | `[]` | Fields a player's client receives about its own character: `profile`, `job`, `groups`, `balance`, `accounts`, `status`, `session`, `inventory`, `licenses` |
 | `ace_principals` | `true` | Give players the principals `fsx.group.<id>`, `fsx.group.<id>.<grade>`, `fsx.job.<id>` and `fsx.staff.<role>` |
 | `ban_check` | `false` | Refuse banned accounts when they connect. Needs `moderation.read` in `[resources.fsx_core]`. |
@@ -48,21 +50,29 @@ One table for each FiveM resource that calls the core, by folder name. Anything 
 | `stashes` | Stashes it may open, with `inventory.transfer`; `"@<resource>"` means every stash that resource defines |
 | `stash_limit` | Stashes it may define at runtime, with `stash.manage`: 1–4,096, default 64 |
 | `data_read` | Data namespaces of other resources it may read |
-| `budgets` | Hourly limits: `pay_per_hour` and `pay_per_call` (minor units), `grant_items_per_hour` (`{ item = units }`), `vehicles_per_hour` (`{ model = count }`) |
+| `budgets` | Limits on what it may create, listed below |
 
-`money.pay`, `inventory.grant` and `vehicle.register` create value and are refused without a budget.
+| Budget | Applies to | Without it |
+|---|---|---|
+| `pay_per_hour`, `pay_per_call` | `money.pay` and `money.pay_any`, in minor units | No limit |
+| `grant_items_per_hour`, such as `{ water = 200 }` | `inventory.grant` and `inventory.grant_container` | Refused for items not listed |
+| `vehicles_per_hour`, such as `{ "*" = 50, adder = 2 }` | `vehicle.register` and `vehicle.register_any`; `"*"` is one total for all models not listed | Refused for models not listed |
+
+An hour is the last 60 minutes. A call past a budget is declined with `BUDGET_EXCEEDED`.
 
 | Module | Capabilities (`*` durable) |
 |---|---|
 | `identity` | `operation.read`, `operation.resolve`, `profile.read`, `profile.lookup`, `character.select`, `character.events`, `character.create`\*, `character.delete`\*, `character.admin`\*, `data.read`, `data.write`\*, `data.read_any`, `data.write_any`, `data.read_shared`, `data.write_shared`\*, `data.read_account`, `data.write_account`\*, `session.read`, `session.write`\*, `moderation.read`, `moderation.ban`\*, `moderation.ban_any`\*, `licenses.read`, `licenses.issue`\*, `licenses.manage` |
 | `groups` | `groups.read`, `groups.read_any`, `groups.duty`, `groups.primary`\*, `groups.manage`\*, `groups.manage_any`\* |
-| `economy` | `money.read`, `money.transfer`\*, `money.move`\*, `money.pay`\*, `money.charge`\*, `money.manage_payroll`\*, `invoice.send`\*, `invoice.pay`\*, `invoice.send_any`\*, `accounts.manage`\*, `accounts.move`\* |
-| `inventory` | `inventory.read`, `inventory.move`\*, `inventory.transfer`\*, `inventory.drop`\*, `inventory.give`\*, `inventory.use`\*, `inventory.grant`\*, `inventory.take`\*, `inventory.metadata`\*, `inventory.capacity`\*, `stash.manage`\* |
+| `economy` | `money.read`, `money.transfer`\*, `money.move`\*, `money.pay`\*, `money.charge`\*, `money.pay_any`\*, `money.charge_any`\*, `money.read_any`, `money.manage_payroll`\*, `invoice.send`\*, `invoice.pay`\*, `invoice.send_any`\*, `accounts.manage`\*, `accounts.move`\* |
+| `inventory` | `inventory.read`, `inventory.move`\*, `inventory.transfer`\*, `inventory.drop`\*, `inventory.give`\*, `inventory.use`\*, `inventory.grant`\*, `inventory.take`\*, `inventory.metadata`\*, `inventory.capacity`\*, `inventory.grant_container`\*, `inventory.take_container`\*, `inventory.read_container`, `stash.manage`\* |
 | `shop` | `shop.read`, `shop.buy`\* |
 | `status` | `status.read`, `status.adjust`\* |
-| `vehicles` | `vehicle.read`, `vehicle.register`\*, `vehicle.store`\*, `vehicle.store_any`, `vehicle.update`\*, `vehicle.transfer`\*, `vehicle.keys`\*, `vehicle.plate`\*, `vehicle.deregister`\* |
+| `vehicles` | `vehicle.read`, `vehicle.register`\*, `vehicle.store`\*, `vehicle.store_any`, `vehicle.update`\*, `vehicle.transfer`\*, `vehicle.keys`\*, `vehicle.plate`\*, `vehicle.deregister`\*, `vehicle.register_any`\*, `vehicle.transfer_any`\*, `vehicle.update_any` |
 
 A resource with a durable capability must also have `operation.read` and `operation.resolve`.
+
+Capabilities that end in `_any` or `_container` work without a player, on any character, group or vehicle. Give them only to resources you trust with that.
 
 `fsx_core` needs its own table for some features:
 
@@ -71,7 +81,7 @@ A resource with a durable capability must also have `operation.read` and `operat
 grants = ["moderation.read", "inventory.read", "session.write", "operation.read", "operation.resolve"]
 ```
 
-`moderation.read` is for the ban check and for staff roles (`[staff.<role>]`), `inventory.read` for the client `inventory` field, and `session.write` for saving players when txAdmin stops the server.
+`moderation.read` is for the ban check and for staff roles (`[staff.<role>]`), `inventory.read` for the client `inventory` field and for counting items without waiting, and `session.write` for saving players when txAdmin stops the server.
 
 ## Identity
 
@@ -96,10 +106,10 @@ grants = ["moderation.read", "inventory.read", "session.write", "operation.read"
 |---|---|---|
 | `groups.<id>.label` | required | Name |
 | `groups.<id>.type` | `job` | `job`, or a type defined below |
-| `groups.<id>.manager_min_grade` | required | Lowest grade that may manage members |
+| `groups.<id>.manager_min_grade` | none | Lowest grade that may manage members. Without it no grade does. |
 | `groups.<id>.default_duty` | `false` | Members start on duty (jobs only) |
 | `groups.<id>.account` | `false` | Open a shared group account |
-| `groups.<id>.account_min_grade` | `manager_min_grade` | Lowest grade that may view and withdraw |
+| `groups.<id>.account_min_grade` | `manager_min_grade` | Lowest grade that may view and withdraw. Required for an account without `manager_min_grade`. |
 | `groups.<id>.grades."<n>"` | required | A label, or `{ label, salary, off_duty_pay }`. Grades start at `"0"` without gaps. |
 | `groups.types.<type>.max_memberships` | `16` | Groups of this type a character may hold |
 | `groups.types.<type>.primary` | `true` | Whether one group of the type can be the primary one |
@@ -110,7 +120,7 @@ grants = ["moderation.read", "inventory.read", "session.write", "operation.read"
 |---|---|---|
 | `economy.currency` | required | Three capital letters. Fixed once the world exists. |
 | `economy.minor_digits` | required | 0–4 |
-| `economy.clearing_floor` | `"0"` | How far issued money may go below zero, as a negative amount. `"0"` issues nothing. |
+| `economy.clearing_floor` | no limit | The most new money the server can ever create, as a negative amount: `"-1000000"` stops at 10,000.00. `"0"` creates none. |
 | `economy.default_account` | `bank` | The account used for payroll, purchases and invoices. Fixed after the first start. |
 | `economy.accounts.<kind>` | one `bank` | Up to 6 kinds: `label`, `transferable`, `cash`, `allow_negative` with `floor` |
 | `economy.payroll.interval_minutes` | `15` | 5–120 |

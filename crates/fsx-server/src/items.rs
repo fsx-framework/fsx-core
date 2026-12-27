@@ -19,6 +19,7 @@ use fsx_domain::items::{
     TakeItems, Weapon, weapon_hash,
 };
 use fsx_domain::items_ext::{SetBagLimit, TakeItem};
+use fsx_domain::vehicles_ext::RegisterBudget;
 use fsx_protocol::{Object, Value};
 use fsx_types::{CharacterId, ErrorCode, OperationId, Quantity, ResourceName};
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ fn fail<T>(msg: impl Into<String>) -> Result<T, ConfigError> {
     Err(ConfigError(msg.into()))
 }
 
-fn invalid(message: &'static str) -> Refusal {
+pub(crate) fn invalid(message: &'static str) -> Refusal {
     Refusal::new(ErrorCode::InvalidArgument, message)
 }
 
@@ -166,33 +167,35 @@ pub(crate) fn budgets(
     let tables = [
         (
             "grant_items_per_hour",
-            "inventory.grant",
+            &["inventory.grant", "inventory.grant_container"][..],
             raw.grant_items_per_hour,
             &mut out.grant_items_per_hour,
         ),
         (
             "vehicles_per_hour",
-            "vehicle.register",
+            &["vehicle.register", "vehicle.register_any"][..],
             raw.vehicles_per_hour,
             &mut out.vehicles_per_hour,
         ),
     ];
-    for (key, grant, table, into) in tables {
+    for (key, any_of, table, into) in tables {
         let Some(table) = table else { continue };
-        if !grants.contains(grant) {
+        if !any_of.iter().any(|g| grants.contains(*g)) {
             return fail(format!(
-                "resources.{name}.budgets.{key} needs the {grant} grant"
+                "resources.{name}.budgets.{key} needs the {} grant",
+                any_of.join(" grant or the ")
             ));
         }
         for (subject, n) in table {
             let ok = if key == "grant_items_per_hour" {
                 ItemId::parse(&subject).is_ok()
             } else {
-                fsx_domain::vehicles::Model::parse(&subject).is_ok()
+                subject == RegisterBudget::TOTAL
+                    || fsx_domain::vehicles::Model::parse(&subject).is_ok()
             };
             if !ok {
                 return fail(format!(
-                    "resources.{name}.budgets.{key}: keys are catalog keys or models of a-z 0-9 _"
+                    "resources.{name}.budgets.{key}: keys are catalog keys or models of a-z 0-9 _, or * for vehicles"
                 ));
             }
             if n > MAX_BUDGET {
@@ -268,7 +271,7 @@ pub(crate) fn instance(input: &Object) -> Result<Option<ItemInstanceId>, Refusal
     }
 }
 
-fn fields(input: &Object, allowed: &[&str], required: &[&str]) -> Result<(), Refusal> {
+pub(crate) fn fields(input: &Object, allowed: &[&str], required: &[&str]) -> Result<(), Refusal> {
     if input.keys().any(|k| !allowed.contains(&k)) {
         return Err(invalid("unknown input field"));
     }
@@ -288,14 +291,14 @@ fn character(input: &Object) -> Result<Option<CharacterId>, Refusal> {
     }
 }
 
-fn item(input: &Object) -> Result<ItemId, Refusal> {
+pub(crate) fn item(input: &Object) -> Result<ItemId, Refusal> {
     match input.get("itemId") {
         Some(Value::Str(s)) => ItemId::parse(s).map_err(|_| invalid("itemId is not a catalog key")),
         _ => Err(invalid("itemId must be a string")),
     }
 }
 
-fn quantity(input: &Object) -> Result<Quantity, Refusal> {
+pub(crate) fn quantity(input: &Object) -> Result<Quantity, Refusal> {
     match input.get("quantity") {
         Some(Value::Int(n)) => {
             Quantity::new(*n).map_err(|_| invalid("quantity must be an integer from 1 to 100"))
@@ -304,7 +307,7 @@ fn quantity(input: &Object) -> Result<Quantity, Refusal> {
     }
 }
 
-fn slot(input: &Object) -> Result<ContainerSlot, Refusal> {
+pub(crate) fn slot(input: &Object) -> Result<ContainerSlot, Refusal> {
     match input.get("slot") {
         Some(Value::Int(n)) => {
             ContainerSlot::new(*n).map_err(|_| invalid("slot must be an integer from 1 to 64"))
@@ -321,7 +324,7 @@ fn expected(input: &Object) -> Result<ContainerVersion, Refusal> {
     }
 }
 
-fn reason(input: &Object) -> Result<ItemReason, Refusal> {
+pub(crate) fn reason(input: &Object) -> Result<ItemReason, Refusal> {
     match input.get("reason") {
         Some(Value::Str(s)) => ItemReason::parse(s)
             .map_err(|_| invalid("reason must be 1-48 characters of a-z 0-9 . _ -")),
@@ -471,11 +474,39 @@ pub(crate) fn command(
     .into())
 }
 
-/// Fill a grant's budget from the resource's `grant_items_per_hour` and
-/// check it against the catalog: an unknown item is `INVALID_ARGUMENT`,
+/// A grant's budget from the resource's `grant_items_per_hour`, after
+/// checking it against the catalog: an unknown item is `INVALID_ARGUMENT`,
 /// metadata on a fungible item and more than [`MAX_UNIQUE_GRANT`] units of
 /// a unique item are `INVALID_ARGUMENT`, and an item without a budget entry
-/// is `FORBIDDEN`. Other commands pass unchanged.
+/// is `FORBIDDEN`.
+pub(crate) fn grant_budget(
+    input: &GrantItems,
+    resource: Option<&Resource>,
+    cfg: &Config,
+) -> Result<u32, Refusal> {
+    let unique = cfg
+        .inventory
+        .as_ref()
+        .and_then(|i| i.items.get(input.item.as_str()))
+        .map(|i| i.unique)
+        .ok_or_else(|| invalid("unknown item"))?;
+    if !unique && input.metadata.is_some() {
+        return Err(invalid("metadata is for unique items only"));
+    }
+    if unique && input.quantity.get() > MAX_UNIQUE_GRANT {
+        return Err(invalid("a grant of a unique item is at most 16 units"));
+    }
+    resource
+        .and_then(|r| r.budgets.grant_items_per_hour.get(input.item.as_str()))
+        .copied()
+        .ok_or(Refusal::new(
+            ErrorCode::Forbidden,
+            "the resource has no grant budget for this item",
+        ))
+}
+
+/// Fill an `inventory.grant`'s budget ([`grant_budget`]). Other commands
+/// pass unchanged.
 pub(crate) fn resolve(
     command: Command,
     resource: Option<&Resource>,
@@ -494,25 +525,7 @@ pub(crate) fn resolve(
     else {
         return Ok(Command::Items(c));
     };
-    let unique = cfg
-        .inventory
-        .as_ref()
-        .and_then(|i| i.items.get(input.item.as_str()))
-        .map(|i| i.unique)
-        .ok_or_else(|| invalid("unknown item"))?;
-    if !unique && input.metadata.is_some() {
-        return Err(invalid("metadata is for unique items only"));
-    }
-    if unique && input.quantity.get() > MAX_UNIQUE_GRANT {
-        return Err(invalid("a grant of a unique item is at most 16 units"));
-    }
-    let budget = resource
-        .and_then(|r| r.budgets.grant_items_per_hour.get(input.item.as_str()))
-        .copied()
-        .ok_or(Refusal::new(
-            ErrorCode::Forbidden,
-            "the resource has no grant budget for this item",
-        ))?;
+    let budget = grant_budget(&input, resource, cfg)?;
     Ok(ItemCommand::Grant {
         at,
         resource: name,

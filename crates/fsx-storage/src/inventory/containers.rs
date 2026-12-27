@@ -18,8 +18,8 @@ use fsx_domain::containers::{
 use fsx_domain::groups::{Grade, GroupId};
 use fsx_domain::inventory::{ContainerLimits, ContainerVersion, Contents};
 use fsx_domain::shop::Requirement;
-use fsx_domain::vehicles::{Vehicle, VehiclePart, VehicleSettings};
-use fsx_types::{CharacterId, ErrorCode};
+use fsx_domain::vehicles::{Vehicle, VehicleId, VehiclePart, VehicleSettings};
+use fsx_types::{CharacterId, ErrorCode, ResourceName};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// A stored stash definition.
@@ -32,6 +32,8 @@ pub(crate) struct StashRow {
     pub(crate) requirement: Option<Requirement>,
     /// A runtime stash owned by one character.
     pub(crate) owner_character: Option<CharacterId>,
+    /// The resource that defined a runtime stash.
+    pub(crate) definer: Option<ResourceName>,
 }
 
 /// A container read inside a transaction.
@@ -48,7 +50,7 @@ pub(crate) struct Held {
 pub(crate) enum Resolved {
     Bag(Held),
     Stash {
-        def: StashRow,
+        def: Box<StashRow>,
         /// `None`: the actor's per-character stash does not exist yet.
         held: Option<Held>,
         /// The empty contents of a stash not created yet.
@@ -179,11 +181,12 @@ pub(crate) fn stash_row(conn: &Connection, id: &StashId) -> Result<Option<StashR
         Option<i64>,
         i64,
         Option<String>,
+        Option<String>,
     );
     let row: Option<Raw> = conn
         .query_row_cached(
             "SELECT label, owner, slot_limit, mass_limit_g, group_id, min_grade, on_duty, \
-             owner_character FROM stashes WHERE stash_id = ?1 AND removed_at IS NULL",
+             owner_character, resource FROM stashes WHERE stash_id = ?1 AND removed_at IS NULL",
             [id.as_str()],
             |r| {
                 Ok((
@@ -195,16 +198,20 @@ pub(crate) fn stash_row(conn: &Connection, id: &StashId) -> Result<Option<StashR
                     r.get(5)?,
                     r.get(6)?,
                     r.get(7)?,
+                    r.get(8)?,
                 ))
             },
         )
         .optional()
         .map_err(integrity)?;
-    let Some((label, owner, slots, mass, group, min, duty, owner_character)) = row else {
+    let Some((label, owner, slots, mass, group, min, duty, owner_character, definer)) = row else {
         return Ok(None);
     };
     let owner_character = owner_character
         .map(|c| CharacterId::parse(&c).map_err(|_| corrupt("stash owner character")))
+        .transpose()?;
+    let definer = definer
+        .map(|r| ResourceName::parse(&r).map_err(|_| corrupt("stash resource")))
         .transpose()?;
     let limits = u32::try_from(slots)
         .ok()
@@ -227,6 +234,7 @@ pub(crate) fn stash_row(conn: &Connection, id: &StashId) -> Result<Option<StashR
         limits,
         requirement,
         owner_character,
+        definer,
     }))
 }
 
@@ -317,42 +325,16 @@ pub(crate) fn resolve(
             let Some(def) = stash_row(conn, id)? else {
                 return Ok(Err(unknown_stash()));
             };
-            let (held, key) = match def.owner {
-                StashOwner::Shared => (
-                    Some(
-                        held_where(
-                            conn,
-                            "kind = 'stash' AND stash_id = ?1 AND character_id IS NULL",
-                            &[&id.as_str()],
-                        )?
-                        .ok_or_else(|| {
-                            Fault::Integrity("a shared stash has no container".into())
-                        })?,
-                    ),
-                    ContainerKey::Stash {
-                        id: id.clone(),
-                        character: None,
-                    },
-                ),
-                StashOwner::Character => (
-                    held_where(
+            match def.owner {
+                StashOwner::Shared => shared_stash(conn, def)?,
+                StashOwner::Character => {
+                    let held = held_where(
                         conn,
                         "kind = 'stash' AND stash_id = ?1 AND character_id = ?2",
                         &[&id.as_str(), &character.as_str()],
-                    )?,
-                    ContainerKey::Stash {
-                        id: id.clone(),
-                        character: Some(character.clone()),
-                    },
-                ),
-            };
-            let empty = Contents::new(def.limits, Vec::new())
-                .map_err(|c| Fault::Integrity(format!("empty stash: {}", c.0)))?;
-            Resolved::Stash {
-                def,
-                held,
-                empty,
-                key,
+                    )?;
+                    stash(def, held, Some(character.clone()))?
+                }
             }
         }
         ContainerRef::Drop(id) => match drop_held(conn, id)? {
@@ -362,31 +344,72 @@ pub(crate) fn resolve(
             },
             None => return Ok(Err(unknown_drop())),
         },
-        ContainerRef::Vehicle(id, part) => {
-            let Some(settings) = vehicles else {
-                return Ok(Err(no_vehicles()));
-            };
-            let Some(vehicle) = crate::vehicles::load(conn, id)? else {
-                return Ok(Err(unknown_vehicle()));
-            };
-            let held = held_where(
-                conn,
-                "kind = 'vehicle' AND vehicle_id = ?1 AND part = ?2",
-                &[&id.as_str(), &part.as_str()],
-            )?;
-            let limits = settings
-                .class(&vehicle.class)
-                .map(|c| c.limits(*part))
-                .ok_or_else(|| Fault::Integrity("no default vehicle storage class".into()))?;
-            let empty = Contents::new(limits, Vec::new())
-                .map_err(|c| Fault::Integrity(format!("empty vehicle part: {}", c.0)))?;
-            Resolved::Vehicle {
-                vehicle: Box::new(vehicle),
-                part: *part,
-                held,
-                empty,
-            }
-        }
+        ContainerRef::Vehicle(id, part) => return vehicle_part(conn, id, *part, vehicles),
+    }))
+}
+
+/// A stash side: its key names `character` for a per-character stash.
+fn stash(
+    def: StashRow,
+    held: Option<Held>,
+    character: Option<CharacterId>,
+) -> Result<Resolved, Fault> {
+    let empty = Contents::new(def.limits, Vec::new())
+        .map_err(|c| Fault::Integrity(format!("empty stash: {}", c.0)))?;
+    let key = ContainerKey::Stash {
+        id: def.id.clone(),
+        character,
+        definer: def.definer.clone(),
+    };
+    Ok(Resolved::Stash {
+        def: Box::new(def),
+        held,
+        empty,
+        key,
+    })
+}
+
+/// A shared stash with its one container; every runtime stash is one.
+pub(crate) fn shared_stash(conn: &Connection, def: StashRow) -> Result<Resolved, Fault> {
+    let held = held_where(
+        conn,
+        "kind = 'stash' AND stash_id = ?1 AND character_id IS NULL",
+        &[&def.id.as_str()],
+    )?
+    .ok_or_else(|| Fault::Integrity("a shared stash has no container".into()))?;
+    stash(def, Some(held), None)
+}
+
+/// A registered vehicle's trunk or glovebox; `INVALID_ARGUMENT` for an
+/// unknown vehicle.
+pub(crate) fn vehicle_part(
+    conn: &Connection,
+    id: &VehicleId,
+    part: VehiclePart,
+    vehicles: Option<&VehicleSettings>,
+) -> Result<Result<Resolved, Refusal>, Fault> {
+    let Some(settings) = vehicles else {
+        return Ok(Err(no_vehicles()));
+    };
+    let Some(vehicle) = crate::vehicles::load(conn, id)? else {
+        return Ok(Err(unknown_vehicle()));
+    };
+    let held = held_where(
+        conn,
+        "kind = 'vehicle' AND vehicle_id = ?1 AND part = ?2",
+        &[&id.as_str(), &part.as_str()],
+    )?;
+    let limits = settings
+        .class(&vehicle.class)
+        .map(|c| c.limits(part))
+        .ok_or_else(|| Fault::Integrity("no default vehicle storage class".into()))?;
+    let empty = Contents::new(limits, Vec::new())
+        .map_err(|c| Fault::Integrity(format!("empty vehicle part: {}", c.0)))?;
+    Ok(Ok(Resolved::Vehicle {
+        vehicle: Box::new(vehicle),
+        part,
+        held,
+        empty,
     }))
 }
 
@@ -542,9 +565,20 @@ pub(crate) fn page(
             },
         )));
     }
+    page_of(conn, &resolved, after, limit, now).map(Ok)
+}
+
+/// One page of an opened container.
+pub(crate) fn page_of(
+    conn: &Connection,
+    resolved: &Resolved,
+    after: u32,
+    limit: u32,
+    now: i64,
+) -> Result<ContainerPage, Fault> {
     let closed = resolved.closed(now);
     let limits = resolved.contents().limits();
-    let (kind, label) = match &resolved {
+    let (kind, label) = match resolved {
         Resolved::Bag(_) => ("bag", None),
         Resolved::Stash { def, .. } => ("stash", Some(def.label.clone())),
         Resolved::Drop { .. } => ("drop", None),
@@ -554,7 +588,7 @@ pub(crate) fn page(
         Some(h) => stack_views(conn, h.id, after, limit)?,
         None => Vec::new(),
     };
-    Ok(Ok(ContainerPage {
+    Ok(ContainerPage {
         kind,
         label,
         slot_limit: limits.slot_limit(),
@@ -562,7 +596,7 @@ pub(crate) fn page(
         closed,
         version: resolved.version(),
         stacks,
-    }))
+    })
 }
 
 fn position(x: i64, y: i64, z: i64) -> Result<Position, Fault> {

@@ -263,6 +263,12 @@ pub enum Command {
     /// Licences, anti-cheat bans, character admin and account data, in
     /// `executor_admin.rs`.
     Admin(Box<AdminCommand>),
+    /// A change the adapter already answered: `command` acts for
+    /// `character`, whatever session it names.
+    Decided {
+        character: CharacterId,
+        command: Box<Command>,
+    },
 }
 
 impl Command {
@@ -287,6 +293,7 @@ impl Command {
             || matches!(self, Command::Vehicles(c) if c.mutates())
             || matches!(self, Command::Money(c) if c.mutates())
             || matches!(self, Command::Admin(c) if c.mutates())
+            || matches!(self, Command::Decided { command, .. } if command.mutates())
     }
 
     /// Whether the command only asks, so it may go ahead of other lanes'
@@ -306,6 +313,13 @@ impl Command {
             )
     }
 
+    /// Whether somebody was already told that the command is done, so it is
+    /// never turned away: no deadline, and a place in the queue whatever
+    /// its length. The adapter bounds how many there are.
+    pub fn is_settled(&self) -> bool {
+        matches!(self, Command::Decided { command, .. } if command.mutates())
+    }
+
     /// Whether the command may post a ledger transaction, so its job
     /// publishes `money.changed`.
     pub fn moves_money(&self) -> bool {
@@ -315,8 +329,9 @@ impl Command {
         ) || matches!(self, Command::Shop(c) if c.mutates())
             || matches!(
                 self,
-                Command::Money(c) if matches!(**c, MoneyCommand::Call { .. } | MoneyCommand::Payroll)
+                Command::Money(c) if matches!(**c, MoneyCommand::Call { .. } | MoneyCommand::ResourceCall { .. } | MoneyCommand::Payroll)
             )
+            || matches!(self, Command::Decided { command, .. } if command.moves_money())
     }
 
     /// A static name for the command's kind, for bounded diagnostics
@@ -355,6 +370,7 @@ impl Command {
             Command::Vehicles(c) => c.label(),
             Command::Money(c) => c.label(),
             Command::Admin(c) => c.label(),
+            Command::Decided { command, .. } => command.label(),
         }
     }
 }
@@ -510,6 +526,8 @@ struct Worker<S> {
     /// The newest ledger sequence whose `money.changed` events were
     /// published; read at the first job that may post money.
     ledger_seen: Option<u64>,
+    /// Whom the running command acts for when the adapter decided it.
+    decided: Option<CharacterId>,
     /// Replies and events of the open group of commits, if one is open.
     hold: Option<crate::hold::Hold>,
 }
@@ -700,6 +718,7 @@ impl<S: Storage> Worker<S> {
             Command::Vehicles(c) => self.vehicle_command(*c, now)?,
             Command::Money(c) => self.money_command(*c, now)?,
             Command::Admin(c) => self.admin_command(*c)?,
+            Command::Decided { character, command } => self.execute_decided(character, *command)?,
             other => self.group_command(other, now)?,
         })
     }

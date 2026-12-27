@@ -18,7 +18,7 @@ use fsx_domain::containers::{Bucket, ContainerRef, DropId, Position, SeenVersion
 use fsx_domain::groups::GroupId;
 use fsx_domain::inventory::{ContainerVersion, MAX_SLOTS};
 use fsx_domain::vehicles::{VehicleId, VehiclePart};
-use fsx_types::{CharacterId, ErrorCode};
+use fsx_types::{CharacterId, ErrorCode, ResourceName};
 use serde_json::{Value, json};
 
 /// Stacks per container page and drops per `inventory.drops` page.
@@ -31,6 +31,9 @@ pub enum ContainerKey {
     Stash {
         id: StashId,
         character: Option<CharacterId>,
+        /// The resource that defined a runtime stash; `None`
+        /// for a configured one.
+        definer: Option<ResourceName>,
     },
     Drop(DropId),
     /// A vehicle's trunk or glovebox.
@@ -41,10 +44,17 @@ impl ContainerKey {
     /// The event's `container` value.
     pub fn to_json(&self) -> Value {
         match self {
-            ContainerKey::Stash { id, character } => {
+            ContainerKey::Stash {
+                id,
+                character,
+                definer,
+            } => {
                 let mut v = json!({"kind": "stash", "id": id.as_str()});
                 if let Some(c) = character {
                     v["characterId"] = c.as_str().into();
+                }
+                if let Some(r) = definer {
+                    v["resource"] = r.as_str().into();
                 }
                 v
             }
@@ -138,8 +148,12 @@ fn stale() -> Response {
 
 /// The actor, container and query a container cursor belongs to.
 fn binding(character: &CharacterId, container: &ContainerRef) -> String {
+    bound("inventory.list", character.as_str(), container)
+}
+
+fn bound(listing: &str, reader: &str, container: &ContainerRef) -> String {
     digest16(&format!(
-        "inventory.list\u{0}{character}\u{0}{}\u{0}{}{}",
+        "{listing}\u{0}{reader}\u{0}{}\u{0}{}{}",
         container.kind(),
         container.id().unwrap_or(""),
         container
@@ -171,15 +185,39 @@ pub(crate) fn list<S: Storage>(
     cursor: Option<&str>,
     now: i64,
 ) -> Result<Response, Fault> {
-    let binding = binding(character, container);
+    paged(&binding(character, container), cursor, |after| {
+        storage.container_page(character, container, duty, after, PAGE + 1, now)
+    })
+}
+
+/// One page of `container` for `resource` itself.
+pub(crate) fn list_own<S: Storage>(
+    storage: &mut S,
+    resource: &ResourceName,
+    container: &ContainerRef,
+    cursor: Option<&str>,
+    now: i64,
+) -> Result<Response, Fault> {
+    let binding = bound("inventory.listContainer", resource.as_str(), container);
+    paged(&binding, cursor, |after| {
+        storage.resource_container_page(resource, container, after, PAGE + 1, now)
+    })
+}
+
+/// The page after `cursor`; `read` answers one stack more than a page.
+fn paged(
+    binding: &str,
+    cursor: Option<&str>,
+    read: impl FnOnce(u32) -> Result<Result<ContainerPage, Refusal>, Fault>,
+) -> Result<Response, Fault> {
     let (expected, after) = match cursor {
         None => (None, 0),
-        Some(c) => match parse_cursor(c, &binding) {
+        Some(c) => match parse_cursor(c, binding) {
             Some((version, slot)) => (Some(version), slot),
             None => return Ok(stale()),
         },
     };
-    let mut page = match storage.container_page(character, container, duty, after, PAGE + 1, now)? {
+    let mut page = match read(after)? {
         Ok(page) => page,
         Err(r) => return Ok(Response::Refused(r)),
     };

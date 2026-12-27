@@ -23,7 +23,8 @@ pub(crate) use config_policy::policy_tables;
 pub use config_policy::{own_resource_names, policy_key, policy_path};
 
 pub const CONFIG_VERSION: u32 = 1;
-pub const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+/// Room for a few thousand items: a server that moves over brings its own.
+pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub const WIRE_VERSIONS: &[&str] = &["1.0"];
 pub const RESERVE_MIB: std::ops::RangeInclusive<u32> = 64..=1_048_576;
 
@@ -108,6 +109,7 @@ struct RawAdapter {
     ace_principals: Option<bool>,
     ban_check: Option<bool>,
     ban_check_fail_open: Option<bool>,
+    quick_calls: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -142,7 +144,9 @@ pub(crate) struct RawResource {
 #[serde(deny_unknown_fields)]
 struct RawGroup {
     label: String,
-    manager_min_grade: i64,
+    /// No grade manages the group when absent.
+    #[serde(default)]
+    manager_min_grade: Option<i64>,
     /// A label, or `{ label, salary, off_duty_pay }`.
     grades: BTreeMap<String, crate::money_ext::RawGrade>,
     /// A group account.
@@ -321,7 +325,8 @@ fn is_default_stash_limit(n: &u32) -> bool {
 #[derive(Clone, Debug, Serialize)]
 pub struct Group {
     pub label: String,
-    pub manager_min_grade: u8,
+    /// `None`: no grade manages the group.
+    pub manager_min_grade: Option<u8>,
     /// Grade labels, indexed by grade.
     pub grades: Vec<String>,
     #[serde(rename = "type", skip_serializing_if = "is_job")]
@@ -369,7 +374,7 @@ pub fn base_dir(path: &Path) -> &Path {
     path.parent().unwrap_or(Path::new("."))
 }
 
-/// Read a configuration file of at most 64 KiB of UTF-8. `what` names it in
+/// Read a configuration file of at most 1 MiB of UTF-8. `what` names it in
 /// messages: `config` or `resource_policy`.
 pub fn read(path: &Path, what: &str) -> Result<String, ConfigError> {
     let shown = path.display();
@@ -378,7 +383,7 @@ pub fn read(path: &Path, what: &str) -> Result<String, ConfigError> {
         return fail(format!("{what} {shown} is not a file"));
     }
     if meta.len() > MAX_CONFIG_BYTES {
-        return fail(format!("{what} exceeds 64 KiB"));
+        return fail(format!("{what} exceeds 1 MiB"));
     }
     // Read at most one byte past the cap, in case the file grew since metadata.
     let mut text = String::new();
@@ -391,7 +396,7 @@ pub fn read(path: &Path, what: &str) -> Result<String, ConfigError> {
     )
     .map_err(|e| ConfigError(format!("{what} {shown}: {e}")))?;
     if text.len() as u64 > MAX_CONFIG_BYTES {
-        return fail(format!("{what} exceeds 64 KiB"));
+        return fail(format!("{what} exceeds 1 MiB"));
     }
     Ok(text)
 }
@@ -653,6 +658,7 @@ fn adapter(raw: RawAdapter) -> Result<Adapter, ConfigError> {
         raw.ace_principals,
         raw.ban_check,
         raw.ban_check_fail_open,
+        raw.quick_calls,
     )?;
     Ok(Adapter {
         listen,
@@ -725,14 +731,19 @@ fn groups(raw: RawGroups, enabled: &[String]) -> Result<Groups, ConfigError> {
         let id = GroupId::parse(&key).map_err(|e| ConfigError(format!("groups: {e}")))?;
         let label =
             Label::parse(&g.label).map_err(|e| ConfigError(format!("groups.{id}.label: {e}")))?;
-        let manager = u32::try_from(g.manager_min_grade)
-            .ok()
-            .and_then(|n| Grade::new(n).ok())
-            .ok_or_else(|| {
-                ConfigError(format!(
-                    "groups.{id}.manager_min_grade must be from 0 to 255"
-                ))
-            })?;
+        let manager = g
+            .manager_min_grade
+            .map(|n| {
+                u32::try_from(n)
+                    .ok()
+                    .and_then(|n| Grade::new(n).ok())
+                    .ok_or_else(|| {
+                        ConfigError(format!(
+                            "groups.{id}.manager_min_grade must be from 0 to 255"
+                        ))
+                    })
+            })
+            .transpose()?;
         let kind = match g.kind.as_deref() {
             None => GroupType::job(),
             Some(t) => {
@@ -777,7 +788,7 @@ fn groups(raw: RawGroups, enabled: &[String]) -> Result<Groups, ConfigError> {
             crate::money_ext::RawGroupMoney {
                 account: g.account,
                 account_min_grade: g.account_min_grade,
-                manager_min_grade: def.manager_min_grade.get(),
+                manager_min_grade: def.manager_min_grade.map(Grade::get),
                 salaries,
                 off_duty,
                 grades: def.grades().len(),
@@ -787,7 +798,7 @@ fn groups(raw: RawGroups, enabled: &[String]) -> Result<Groups, ConfigError> {
             id.as_str().to_owned(),
             Group {
                 label: def.label.as_str().to_owned(),
-                manager_min_grade: def.manager_min_grade.get(),
+                manager_min_grade: def.manager_min_grade.map(Grade::get),
                 grades: def.grades().iter().map(|l| l.as_str().to_owned()).collect(),
                 kind: kind.as_str().to_owned(),
                 default_duty,

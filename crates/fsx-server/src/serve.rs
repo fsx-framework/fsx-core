@@ -537,8 +537,7 @@ async fn connection(
         "maxInFlight": shared.cfg.limits.max_in_flight + shared.cfg.limits.waiting,
     });
     if hello.accepts.iter().any(|a| a == "adapter") {
-        welcome["adapter"] =
-            crate::adapter_ext::welcome(&shared.cfg.adapter.ext, &shared.cfg.resources);
+        welcome["adapter"] = crate::adapter_ext::welcome(&shared.cfg);
     }
     let Ok(frame) = encode(welcome.to_string().as_bytes(), max_frame) else {
         return;

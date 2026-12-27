@@ -62,13 +62,13 @@ const CHECKS: &[(&str, &str)] = &[
         "SELECT CAST(wallet_id AS TEXT) FROM wallets WHERE ?1 IS NOT NULL AND currency <> ?1",
     ),
     (
-        // Issuance: openings, `money.pay` and payroll.
+        // Issuance: openings, `money.pay`, `money.payAny` and payroll.
         "clearingOnlyInIssuance",
         "SELECT e.ledger_id FROM ledger_entries e JOIN wallets w ON w.wallet_id = e.wallet_id \
          JOIN ledger_transactions t ON t.ledger_id = e.ledger_id \
          LEFT JOIN operation_receipts r ON r.key_id = t.key_id \
          WHERE w.owner_kind = 'clearing' AND t.code <> 'opening' AND t.code <> 'payroll' \
-         AND r.command IS NOT 'money.pay'",
+         AND r.command IS NOT 'money.pay' AND r.command IS NOT 'money.payAny'",
     ),
     (
         "committedTransfersMatchTheirLedger",
@@ -108,7 +108,7 @@ const CHECKS: &[(&str, &str)] = &[
          WHERE (t.code = 'transfer' AND (r.key_id IS NULL OR r.status <> 'committed' \
              OR r.command NOT IN ('money.transfer', 'shop.purchase', 'money.move', 'money.pay', \
                'money.charge', 'money.groupMove', 'invoice.pay', 'accounts.deposit', \
-               'accounts.withdraw', 'accounts.transfer') \
+               'accounts.withdraw', 'accounts.transfer', 'money.payAny', 'money.chargeAny') \
              OR (r.command = 'shop.purchase' \
                AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.ledger_id = t.ledger_id)))) \
          OR (t.code = 'opening' AND (NOT EXISTS (SELECT 1 FROM audit_events a \
@@ -249,6 +249,7 @@ pub fn reconcile_with(
         .chain(crate::vehicles::CHECKS)
         .chain(crate::money::reconcile::CHECKS)
         .chain(crate::inventory::capacity::CHECKS)
+        .chain(crate::inventory::container_items::CHECKS)
         .chain(crate::inventory::runtime::CHECKS)
         .chain(crate::money::joint::CHECKS)
         .chain(crate::money::pause::CHECKS);

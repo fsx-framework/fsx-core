@@ -17,7 +17,7 @@ use fsx_domain::vehicles::{
     SetStored, StorageClass, Stored, TransferVehicle, Vehicle, VehicleClass, VehicleId,
     VehicleOwner, VehicleSettings, VehicleVersion, default_class,
 };
-use fsx_domain::vehicles_ext::{Deregister, OutOnRestart, SetPlate};
+use fsx_domain::vehicles_ext::{Deregister, OutOnRestart, RegisterBudget, SetPlate};
 use fsx_protocol::{Object, Value};
 use fsx_storage::Access;
 use fsx_types::{CharacterId, ErrorCode, OperationId, ResourceName};
@@ -35,7 +35,7 @@ fn fail<T>(msg: impl Into<String>) -> Result<T, ConfigError> {
     Err(ConfigError(msg.into()))
 }
 
-fn invalid(message: &'static str) -> Refusal {
+pub(crate) fn invalid(message: &'static str) -> Refusal {
     Refusal::new(ErrorCode::InvalidArgument, message)
 }
 
@@ -173,7 +173,7 @@ pub(crate) fn config(
     }))
 }
 
-fn fields(input: &Object, allowed: &[&str], required: &[&str]) -> Result<(), Refusal> {
+pub(crate) fn fields(input: &Object, allowed: &[&str], required: &[&str]) -> Result<(), Refusal> {
     if input.keys().any(|k| !allowed.contains(&k)) {
         return Err(invalid("unknown input field"));
     }
@@ -183,26 +183,26 @@ fn fields(input: &Object, allowed: &[&str], required: &[&str]) -> Result<(), Ref
     Ok(())
 }
 
-fn string<'a>(input: &'a Object, name: &str) -> Option<&'a str> {
+pub(crate) fn string<'a>(input: &'a Object, name: &str) -> Option<&'a str> {
     match input.get(name) {
         Some(Value::Str(s)) => Some(s),
         _ => None,
     }
 }
 
-fn vehicle_id(input: &Object) -> Result<VehicleId, Refusal> {
+pub(crate) fn vehicle_id(input: &Object) -> Result<VehicleId, Refusal> {
     string(input, "vehicleId")
         .and_then(|s| VehicleId::parse(s).ok())
         .ok_or_else(|| invalid("vehicleId must be 1-64 letters, digits, underscores or hyphens"))
 }
 
-fn expected(input: &Object) -> Result<VehicleVersion, Refusal> {
+pub(crate) fn expected(input: &Object) -> Result<VehicleVersion, Refusal> {
     string(input, "expectedVersion")
         .and_then(|s| VehicleVersion::parse(s).ok())
         .ok_or_else(|| invalid("expectedVersion must be a positive canonical decimal string"))
 }
 
-fn stored(input: &Object) -> Result<Option<Stored>, Refusal> {
+pub(crate) fn stored(input: &Object) -> Result<Option<Stored>, Refusal> {
     match input.get("stored") {
         None => Ok(None),
         Some(Value::Str(s)) => Stored::parse(s)
@@ -212,7 +212,7 @@ fn stored(input: &Object) -> Result<Option<Stored>, Refusal> {
     }
 }
 
-fn props(input: &Object) -> Result<Option<Props>, Refusal> {
+pub(crate) fn props(input: &Object) -> Result<Option<Props>, Refusal> {
     let Some(v) = input.get("props") else {
         return Ok(None);
     };
@@ -230,7 +230,53 @@ fn props(input: &Object) -> Result<Option<Props>, Refusal> {
         })
 }
 
-fn character(input: &Object, name: &str) -> Result<Option<CharacterId>, Refusal> {
+pub(crate) fn model(input: &Object) -> Result<Model, Refusal> {
+    string(input, "model")
+        .and_then(|s| Model::parse(s).ok())
+        .ok_or_else(|| invalid("model must be 1-32 characters of a-z 0-9 _"))
+}
+
+pub(crate) fn class(input: &Object) -> Result<Option<VehicleClass>, Refusal> {
+    match input.get("class") {
+        None => Ok(None),
+        Some(Value::Str(s)) => VehicleClass::parse(s)
+            .map(Some)
+            .map_err(|_| invalid("class must be 1-32 characters of a-z 0-9 _")),
+        Some(_) => Err(invalid("class must be a string")),
+    }
+}
+
+pub(crate) fn plate(input: &Object) -> Result<Plate, Refusal> {
+    string(input, "plate")
+        .and_then(|p| Plate::parse(p).ok())
+        .ok_or_else(|| invalid("a plate is 1-8 capital letters, digits or inner spaces"))
+}
+
+/// `vehicle.setProps`, with a session or without one.
+fn set_props(input: &Object) -> Result<VehicleChange, Refusal> {
+    const ALL: [&str; 3] = ["vehicleId", "props", "expectedVersion"];
+    fields(input, &ALL, &ALL)?;
+    Ok(VehicleChange::Props(SetProps {
+        vehicle: vehicle_id(input)?,
+        props: props(input)?.ok_or_else(|| invalid("props is required"))?,
+        expected: expected(input)?,
+    }))
+}
+
+/// The new owner of a transfer: exactly one of `toCharacterId` and
+/// `toGroupId`, `minGrade` only with a group.
+pub(crate) fn recipient(input: &Object) -> Result<VehicleOwner, Refusal> {
+    match (
+        character(input, "toCharacterId")?,
+        group_owner(input, "toGroupId")?,
+    ) {
+        (Some(c), None) if input.get("minGrade").is_none() => Ok(VehicleOwner::Character(c)),
+        (None, Some((group, min_grade))) => Ok(VehicleOwner::Group { group, min_grade }),
+        _ => Err(invalid("give exactly one of toCharacterId and toGroupId")),
+    }
+}
+
+pub(crate) fn character(input: &Object, name: &str) -> Result<Option<CharacterId>, Refusal> {
     match input.get(name) {
         None => Ok(None),
         Some(Value::Str(s)) => CharacterId::parse(s)
@@ -291,30 +337,19 @@ pub(crate) fn command(
             if group.is_some() && input.get("characterId").is_some() {
                 return Err(invalid("give at most one of characterId and groupId"));
             }
-            let model = string(input, "model")
-                .and_then(|s| Model::parse(s).ok())
-                .ok_or_else(|| invalid("model must be 1-32 characters of a-z 0-9 _"))?;
-            let class = match input.get("class") {
-                None => None,
-                Some(Value::Str(s)) => Some(
-                    VehicleClass::parse(s)
-                        .map_err(|_| invalid("class must be 1-32 characters of a-z 0-9 _"))?,
-                ),
-                Some(_) => return Err(invalid("class must be a string")),
-            };
             VehicleCommand::Register {
                 input: RegisterVehicle {
                     character: character(input, "characterId")?,
                     group,
-                    model,
+                    model: model(input)?,
                     props: props(input)?,
-                    class,
+                    class: class(input)?,
                     stored: stored(input)?,
                 },
                 at: at.clone(),
                 resource: resource.clone(),
                 operation: operation()?,
-                budget: 0,
+                budget: RegisterBudget::per_model(0),
             }
         }
         "vehicle.setStored" => {
@@ -329,18 +364,7 @@ pub(crate) fn command(
                 operation()?,
             )
         }
-        "vehicle.setProps" => {
-            const ALL: [&str; 3] = ["vehicleId", "props", "expectedVersion"];
-            fields(input, &ALL, &ALL)?;
-            change(
-                VehicleChange::Props(SetProps {
-                    vehicle: vehicle_id(input)?,
-                    props: props(input)?.ok_or_else(|| invalid("props is required"))?,
-                    expected: expected(input)?,
-                }),
-                operation()?,
-            )
-        }
+        "vehicle.setProps" => change(set_props(input)?, operation()?),
         "vehicle.transfer" => {
             fields(
                 input,
@@ -353,18 +377,10 @@ pub(crate) fn command(
                 ],
                 &["vehicleId", "expectedVersion"],
             )?;
-            let to = match (
-                character(input, "toCharacterId")?,
-                group_owner(input, "toGroupId")?,
-            ) {
-                (Some(c), None) if input.get("minGrade").is_none() => VehicleOwner::Character(c),
-                (None, Some((group, min_grade))) => VehicleOwner::Group { group, min_grade },
-                _ => return Err(invalid("give exactly one of toCharacterId and toGroupId")),
-            };
             change(
                 VehicleChange::Transfer(TransferVehicle {
                     vehicle: vehicle_id(input)?,
-                    to,
+                    to: recipient(input)?,
                     expected: expected(input)?,
                 }),
                 operation()?,
@@ -400,7 +416,7 @@ pub(crate) fn command(
 
 /// A group owner: the group in `key` and `minGrade` (default 0), when the
 /// group is given; `minGrade` without a group is refused.
-fn group_owner(input: &Object, key: &str) -> Result<Option<(GroupId, Grade)>, Refusal> {
+pub(crate) fn group_owner(input: &Object, key: &str) -> Result<Option<(GroupId, Grade)>, Refusal> {
     let grade = match input.get("minGrade") {
         None => None,
         Some(Value::Int(n)) => {
@@ -424,9 +440,10 @@ fn group_owner(input: &Object, key: &str) -> Result<Option<(GroupId, Grade)>, Re
 }
 
 /// The resource-level vehicle calls: `vehicle.get` (exactly one of
-/// `vehicleId` and `plate`), and `vehicle.setStored` without a session,
+/// `vehicleId` and `plate`), `vehicle.setStored` without a session,
 /// `vehicle.setPlate`, `vehicle.deregister`, `vehicles.listByOwner` and
-/// `vehicles.listOut`.
+/// `vehicles.listOut`, and `vehicle.setProps` without a session,
+/// `vehicle.transferAny` and `vehicle.registerAny`.
 pub(crate) fn resource_command(
     method: &str,
     resource: ResourceName,
@@ -454,17 +471,16 @@ pub(crate) fn resource_command(
                 operation()?,
             )
         }
+        "vehicle.setProps" => change(set_props(input)?, operation()?),
+        "vehicle.transferAny" => change(crate::vehicles_any::transfer(input)?, operation()?),
+        "vehicle.registerAny" => crate::vehicles_any::register(resource, input, operation()?)?,
         "vehicle.setPlate" => {
             const ALL: [&str; 3] = ["vehicleId", "plate", "expectedVersion"];
             fields(input, &ALL, &ALL)?;
             change(
                 VehicleChange::Plate(SetPlate {
                     vehicle: vehicle_id(input)?,
-                    plate: string(input, "plate")
-                        .and_then(|p| Plate::parse(p).ok())
-                        .ok_or_else(|| {
-                            invalid("a plate is 1-8 capital letters, digits or inner spaces")
-                        })?,
+                    plate: plate(input)?,
                     expected: expected(input)?,
                 }),
                 operation()?,
@@ -521,10 +537,42 @@ fn get_command(input: &Object) -> Result<Command, Refusal> {
     Ok(VehicleCommand::Get { by }.into())
 }
 
+/// A registration's class and garage are configured.
+fn placement(
+    settings: Option<&VehicleSettings>,
+    class: Option<&VehicleClass>,
+    stored: Option<&Stored>,
+) -> Result<(), Refusal> {
+    let Some(s) = settings else { return Ok(()) };
+    if class.is_some_and(|c| !s.classes.contains_key(c)) {
+        return Err(invalid("class is not a configured storage class"));
+    }
+    if stored.is_some_and(|st| !s.knows(st)) {
+        return Err(invalid("stored names a garage that is not configured"));
+    }
+    Ok(())
+}
+
+/// The resource's budget for `model`: its own `vehicles_per_hour` entry,
+/// else the `*` entry, one total for every model without an entry.
+/// `FORBIDDEN` without either.
+fn register_budget(resource: Option<&Resource>, model: &Model) -> Result<RegisterBudget, Refusal> {
+    let table = resource.map(|r| &r.budgets.vehicles_per_hour);
+    let entry = |key: &str| table.and_then(|t| t.get(key)).copied();
+    entry(model.as_str())
+        .map(RegisterBudget::per_model)
+        .or_else(|| entry(RegisterBudget::TOTAL).map(RegisterBudget::total))
+        .ok_or(Refusal::new(
+            ErrorCode::Forbidden,
+            "the resource has no registration budget for this model",
+        ))
+}
+
 /// Fill a registration's budget from the resource's `vehicles_per_hour`
-/// (a model without an entry is `FORBIDDEN`) after checking its class and
+/// (a model without an entry or `*` is `FORBIDDEN`) after checking its class and
 /// garage against `[vehicles]`, and a change's `store_any` from the
-/// resource's `vehicle.store_any` grant. Other commands pass unchanged.
+/// resource's `vehicle.store_any` grant; `vehicle.setProps` without a
+/// session needs `vehicle.update_any`. Other commands pass unchanged.
 pub(crate) fn resolve(
     command: Command,
     resource: Option<&Resource>,
@@ -542,24 +590,26 @@ pub(crate) fn resolve(
             input,
             ..
         } => {
-            if let Some(s) = settings {
-                let class = input.class.clone().unwrap_or_else(default_class);
-                if !s.classes.contains_key(&class) {
-                    return Err(invalid("class is not a configured storage class"));
-                }
-                if input.stored.as_ref().is_some_and(|st| !s.knows(st)) {
-                    return Err(invalid("stored names a garage that is not configured"));
-                }
-            }
-            let budget = resource
-                .and_then(|r| r.budgets.vehicles_per_hour.get(input.model.as_str()))
-                .copied()
-                .ok_or(Refusal::new(
-                    ErrorCode::Forbidden,
-                    "the resource has no registration budget for this model",
-                ))?;
+            placement(settings, input.class.as_ref(), input.stored.as_ref())?;
+            let budget = register_budget(resource, &input.model)?;
             VehicleCommand::Register {
                 at,
+                resource: name,
+                operation,
+                input,
+                budget,
+            }
+            .into()
+        }
+        VehicleCommand::RegisterAny {
+            resource: name,
+            operation,
+            input,
+            ..
+        } => {
+            placement(settings, input.class.as_ref(), input.stored.as_ref())?;
+            let budget = register_budget(resource, &input.model)?;
+            VehicleCommand::RegisterAny {
                 resource: name,
                 operation,
                 input,
@@ -594,7 +644,14 @@ pub(crate) fn resolve(
             change,
             ..
         } => {
-            let store_any = resource.is_some_and(|r| r.grants.contains("vehicle.store_any"));
+            let holds = |grant: &str| resource.is_some_and(|r| r.grants.contains(grant));
+            let store_any = holds("vehicle.store_any");
+            if matches!(change, VehicleChange::Props(_)) && !holds("vehicle.update_any") {
+                return Err(Refusal::new(
+                    ErrorCode::Forbidden,
+                    "vehicle.setProps without a session needs the vehicle.update_any grant",
+                ));
+            }
             if let VehicleChange::Store(st) = &change {
                 // Without a session the grant is the only authority.
                 if !store_any {

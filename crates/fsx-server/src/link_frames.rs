@@ -13,7 +13,7 @@ use crate::calls::{allowed, call_command, call_rule, invalid, resource_command};
 use crate::methods::{EITHER_METHODS, RESOURCE_METHODS};
 use crate::modules;
 use crate::wire::{Inbound, Req};
-use fsx_core::executor::{At, Command, ContainerCommand, Lane, MoneyCommand, VehicleCommand};
+use fsx_core::executor::{At, Command, Lane, MoneyCommand, VehicleCommand};
 use fsx_core::outcome::Refusal;
 use fsx_domain::identity::Identifier;
 use fsx_types::{ErrorCode, ResourceName};
@@ -31,14 +31,8 @@ pub(super) fn call_output(command: &Command, max_frame: usize) -> usize {
         | Command::RecentOperations { .. }
         | Command::ListInventory { .. }
         | Command::ListGroups { .. } => max_frame + 4,
-        Command::Containers(c)
-            if matches!(
-                **c,
-                ContainerCommand::List { .. } | ContainerCommand::Drops { .. }
-            ) =>
-        {
-            max_frame + 4
-        }
+        // The page reads, a guarded one included.
+        Command::Containers(c) if !c.mutates() => max_frame + 4,
         Command::Identity(c)
             if matches!(
                 **c,
@@ -149,7 +143,8 @@ impl Link {
             | Inbound::Close { req, .. }
             | Inbound::Installed { req, .. }
             | Inbound::Repair { req, .. }
-            | Inbound::Call { req, .. } => req.clone(),
+            | Inbound::Call { req, .. }
+            | Inbound::Decided { req, .. } => req.clone(),
         };
         // Request IDs strictly increase on a link and are never reused.
         if req.id.get() <= self.last_request {
@@ -265,6 +260,7 @@ impl Link {
                 sync,
                 ..
             } => self.repair(&req, size, session, generation, sync),
+            Inbound::Decided { call, .. } => self.decided(&req, call),
             Inbound::Call {
                 resource,
                 instance,
@@ -417,9 +413,10 @@ impl Link {
             .and_then(|c| crate::identity_ext::allowed_for(&c, &resource, policy).map(|()| c))
             .and_then(|c| crate::world_data::allowed(&c, &resource, policy).map(|()| c))
             .and_then(|c| crate::items::resolve(c, policy, &self.ctx.cfg))
+            .and_then(|c| crate::container_items::resolve(c, policy, &self.ctx.cfg))
             .and_then(|c| crate::vehicles::resolve(c, policy, &self.ctx.cfg))
             .and_then(|c| crate::stashes_ext::guard(c, &resource, policy, &self.ctx.cfg))
-            .and_then(|c| crate::money_ext::budgeted(c, policy))
+            .map(|c| crate::money_ext::budgeted(c, policy))
             .and_then(|c| crate::identity_admin::resolve(c, &resource, policy, &self.ctx.cfg))
         {
             Ok(command) => command,
@@ -626,6 +623,9 @@ impl Link {
         }
         if !configured.data_read.is_empty() {
             value["dataRead"] = json!(configured.data_read);
+        }
+        if self.ctx.cfg.adapter.ext.quick_calls {
+            value["decides"] = json!(super::decided::methods(&self.ctx.cfg, configured));
         }
         if let Some(old) = self.instances.insert(
             resource,

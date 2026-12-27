@@ -157,6 +157,28 @@ impl Rates {
         Ok(())
     }
 
+    /// Take what is left of a mutation's tokens for a change the adapter
+    /// answered itself: it is not refused, and the calls after it wait.
+    pub fn charge(&mut self, resource: &ResourceName, actor: Option<&SessionId>, now: Instant) {
+        let (actor_rate, resource_rate) = self.rates(Class::Mutation);
+        let take = |bucket: &mut Bucket, rate: Rate| {
+            bucket.refill(rate, now);
+            bucket.level = bucket.level.saturating_sub(TOKEN);
+        };
+        if let Some(actor) = actor {
+            let bucket = self
+                .actors
+                .entry((actor.clone(), Class::Mutation))
+                .or_insert_with(|| Bucket::full(actor_rate, now));
+            take(bucket, actor_rate);
+        }
+        let bucket = self
+            .resources
+            .entry((resource.clone(), Class::Mutation))
+            .or_insert_with(|| Bucket::full(resource_rate, now));
+        take(bucket, resource_rate);
+    }
+
     /// Drop every bucket that has refilled to its burst: it would be
     /// recreated full.
     pub fn prune(&mut self, now: Instant) {

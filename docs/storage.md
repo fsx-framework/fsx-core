@@ -57,7 +57,7 @@ An unknown ID in a closed era answers `HISTORY_UNAVAILABLE`. It never runs.
 ## Money and items
 
 - Amounts are integers in minor units (cents). There is no floating point.
-- Every ledger transaction balances to zero. New money comes from a clearing wallet, which `economy.clearing_floor` bounds.
+- Every ledger transaction balances to zero. New money comes from a clearing wallet, which `economy.clearing_floor` can bound.
 - Every item movement records its item, quantity, source and destination, or the reason it entered or left the world.
 - Slots, stack sizes and mass are checked in the same transaction as the move.
 - Ledger, movement and audit rows are append-only.

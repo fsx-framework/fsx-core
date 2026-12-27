@@ -10,10 +10,9 @@
 //! (`INSUFFICIENT_FUNDS`), the destination's limit (`LIMIT_EXCEEDED`).
 
 use super::wallets::{self, Held, Owner};
-use super::{Begun, Head, actor, begin, commit_posted, decline, invalid, settings};
-use crate::cached::Cached;
+use super::{Begun, Head, actor, begin, budget, commit_posted, decline, invalid, settings};
 use crate::economy::{Line, Settings};
-use crate::identity::{SqliteStorage, commit, expect_one, integrity, receipt};
+use crate::identity::{SqliteStorage, commit, receipt};
 use crate::tx::Transaction;
 use fsx_core::money::MoneyOutcome;
 use fsx_core::outcome::{Fault, Refusal};
@@ -21,16 +20,14 @@ use fsx_core::storage::Scope;
 use fsx_domain::economy::Currency;
 use fsx_domain::groups::GroupId;
 use fsx_domain::money::{
-    AccountKind, BUDGET_WINDOW_SECS, Budget, CHARGE_VERSION, ChargeMoney, Direction,
-    GROUP_MOVE_VERSION, GroupMove, MOVE_VERSION, MoveMoney, PAY_VERSION, PayMoney, Step,
-    WALLET_MAX, credit, debit, plan_pair,
+    AccountKind, Budget, CHARGE_VERSION, ChargeMoney, Direction, GROUP_MOVE_VERSION, GroupMove,
+    MOVE_VERSION, MoveMoney, PAY_VERSION, PayMoney, Step, WALLET_MAX, plan_pair,
 };
 use fsx_types::{CharacterId, EraId, ErrorCode, ReceiptReason};
-use rusqlite::{Connection, params};
 use serde_json::json;
 
 /// The configured floor of `kind`, or the refusal of an unknown kind.
-fn floor_of(settings: &Settings, kind: &AccountKind) -> Result<i64, Refusal> {
+pub(super) fn floor_of(settings: &Settings, kind: &AccountKind) -> Result<i64, Refusal> {
     settings
         .money
         .kinds
@@ -40,7 +37,7 @@ fn floor_of(settings: &Settings, kind: &AccountKind) -> Result<i64, Refusal> {
 }
 
 /// One posting of a planned step on a wallet that may open now.
-fn line(
+pub(super) fn line(
     tx: &Transaction<'_>,
     owner: Owner<'_>,
     currency: Currency,
@@ -66,7 +63,7 @@ macro_rules! fresh {
 }
 
 /// A refusal before execution as an outcome.
-fn refused(r: Refusal) -> Result<MoneyOutcome, Fault> {
+pub(super) fn refused(r: Refusal) -> Result<MoneyOutcome, Fault> {
     Ok(MoneyOutcome::only(Err(r)))
 }
 
@@ -134,26 +131,13 @@ pub(crate) fn money_move(
     })
 }
 
-/// What `resource` paid within the budget window ending at `now`.
-fn spent(conn: &Connection, resource: &str, now: i64) -> Result<u64, Fault> {
-    let total: i64 = conn
-        .query_row_cached(
-            "SELECT coalesce(sum(amount), 0) FROM money_payments \
-             WHERE resource = ?1 AND paid_at > ?2",
-            params![resource, now - BUDGET_WINDOW_SECS],
-            |r| r.get(0),
-        )
-        .map_err(integrity)?;
-    u64::try_from(total).map_err(|_| Fault::Integrity("stored payments are negative".into()))
-}
-
 /// `money.pay`: issuance into a character's kind under the caller's budget.
 pub(crate) fn pay(
     s: &mut SqliteStorage,
     scope: &Scope,
     era: &EraId,
     input: &PayMoney,
-    budget: &Budget,
+    allowed: &Budget,
     now: i64,
 ) -> Result<MoneyOutcome, Fault> {
     let settings = match settings(s) {
@@ -166,6 +150,11 @@ pub(crate) fn pay(
     let me = actor(scope)?.clone();
     let target = input.target(&me).clone();
     let intent = input.intent(&me);
+    let resource = scope.resource.as_str();
+    let spent = match allowed.per_hour {
+        Some(_) => budget::spent(s, resource, now)?,
+        None => 0,
+    };
     let tx = fresh!(begin(s, scope, era, &intent)?);
     let head = Head {
         command: "money.pay",
@@ -180,26 +169,14 @@ pub(crate) fn pay(
     let planned = if !wallets::member(&tx, &target, currency, settings.default_kind())? {
         Err(ReceiptReason::RecipientUnavailable)
     } else {
-        budget
-            .allows(spent(&tx, scope.resource.as_str(), now)?, input.amount)
-            .and_then(|()| {
-                debit(clearing.balance, input.amount, settings.floor.get())
-                    .map_err(|_| ReceiptReason::BudgetExceeded)
-            })
-            .and_then(|c| {
-                credit(wallet.balance, input.amount, WALLET_MAX).map(|w| {
-                    (
-                        Step {
-                            before: clearing.balance,
-                            after: c,
-                        },
-                        Step {
-                            before: wallet.balance,
-                            after: w,
-                        },
-                    )
-                })
-            })
+        budget::plan(
+            clearing.balance,
+            wallet.balance,
+            input.amount,
+            allowed,
+            spent,
+            settings.floor.get(),
+        )
     };
     let (row, affected) = match planned {
         Err(reason) => (decline(&tx, scope, era, &head, reason, now)?, Vec::new()),
@@ -228,22 +205,16 @@ pub(crate) fn pay(
                 &lines,
                 now,
             )?;
-            expect_one(tx.execute_cached(
-                "INSERT INTO money_payments \
-                 (ledger_id, key_id, resource, character_id, kind, amount, paid_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    ledger,
-                    row.key_id,
-                    scope.resource.as_str(),
-                    target.as_str(),
-                    input.kind.as_str(),
-                    i64::try_from(input.amount.get()).map_err(|_| Fault::Integrity(
-                        "an amount exceeds i64".into()
-                    ))?,
-                    now
-                ],
-            ))?;
+            budget::paid_character(
+                &tx,
+                &row,
+                &ledger,
+                resource,
+                &target,
+                input.kind,
+                input.amount,
+                now,
+            )?;
             (row, vec![me.clone(), target.clone()])
         }
     };

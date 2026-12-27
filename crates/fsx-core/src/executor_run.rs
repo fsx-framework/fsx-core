@@ -95,6 +95,7 @@ impl Executor {
             identity: None,
             requires: None,
             ledger_seen: None,
+            decided: None,
             hold: None,
         };
         let thread = std::thread::Builder::new()
@@ -350,7 +351,7 @@ impl<S: Storage> Worker<S> {
                 }
                 continue;
             }
-            if Instant::now() > job.deadline {
+            if Instant::now() > job.deadline && !job.command.is_settled() {
                 Counters::bump(&self.shared.counters.deadline);
                 self.answer_unstarted(
                     job,
@@ -480,9 +481,9 @@ impl<S: Storage> Worker<S> {
         match self.storage.group_end() {
             Ok(()) => hold.release(),
             Err(fault) => {
+                // Stopped before anyone hears of it.
+                lock(&self.shared.fatal).get_or_insert_with(|| fault.clone());
                 hold.fail(&fault);
-                let mut fatal = lock(&self.shared.fatal);
-                fatal.get_or_insert(fault);
             }
         }
     }

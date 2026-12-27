@@ -62,10 +62,10 @@ function keepCatalog(merged) {
   return catalog;
 }
 
-/** The catalog, read as `who` when this link has none yet. */
+/** The catalog: within the call when this link has it, else read as `who`. */
 function catalogFor(who, cb) {
   if (catalog) {
-    FSXTurns.soon(() => cb(catalog, null));
+    cb(catalog, null);
     return null;
   }
   const at = era;
@@ -154,6 +154,12 @@ const bags = FSXBags.createCache({
   },
 });
 
+/** Read the bag again: nobody may go on with what was read before. */
+function touch(record) {
+  bags.touch(record);
+  A.outdated(record);
+}
+
 /** The bag a caller may read from the cache: tracked, current and the caller holds inventory.read. */
 function cachedBag(who, at) {
   if (!tracking || !at || at.record.state !== 'ready' || at.record.repair) return null;
@@ -176,19 +182,19 @@ A.observe({
     era++;
     bags.clear();
   },
-  loaded(src, record) { if (tracking) bags.touch(record); },
-  resynced(src, record) { if (tracking) bags.touch(record); },
-  changed(src, record, rev, fields) { if (tracking && fields.includes('inventory')) bags.touch(record); },
+  loaded(src, record) { if (tracking) touch(record); },
+  resynced(src, record) { if (tracking) touch(record); },
+  changed(src, record, rev, fields, bagKnown) { if (tracking && !bagKnown && fields.includes('inventory')) touch(record); },
   closed(src, record) {
     bags.forget(record);
     uses.dropPlayer(src);
   },
   answered(method, src, record, input, value) {
     if (!tracking || !BAG_METHODS.has(method) || !value || value.status !== 'committed') return;
-    bags.touch(record);
+    touch(record);
     for (const id of [input && input.toCharacterId, input && input.characterId]) {
       const other = typeof id === 'string' ? A.ids.character(id) : null;
-      if (other && other !== record) bags.touch(other);
+      if (other && other !== record) touch(other);
     }
   },
 });
@@ -207,7 +213,8 @@ function quantityOf(v, fallback) {
 
 /**
  * The caller's bag and catalog for a helper: `work(bag, catalog, at)`
- * returns `{ value }` or `{ error }`. Never answers inline.
+ * returns `{ value }` or `{ error }`. Answers within the call when both are
+ * in memory; the SDK still runs a script's callback on a later turn.
  */
 function withBag(handle, itemId, cb, work, problem = null) {
   if (typeof cb !== 'function') return invalid('a callback is required');
@@ -225,7 +232,7 @@ function withBag(handle, itemId, cb, work, problem = null) {
   };
   const cached = cachedBag(who, A.current(handle));
   if (cached) {
-    FSXTurns.soon(() => finish(cached));
+    finish(cached);
     return null;
   }
   return listBag(who, handle, (bag, error) => (error ? cb(null, error) : finish(bag)));
@@ -338,6 +345,31 @@ const api = {
   },
 };
 
+/**
+ * `count`, `has` or `canCarry` answered inside the call, or null when the
+ * bag or the catalog has to be read first or the question is refused. `bag`
+ * is every item's count as `[source, json]`, which the SDK keeps until
+ * fsx_view_<source % 256> changes.
+ */
+exports('fsxInventoryNow', (handle, question, itemId, quantity) => {
+  const who = A.consumer();
+  if (who.error || !A.active() || !catalog || typeof itemId !== 'string') return null;
+  const at = A.current(handle);
+  const bag = cachedBag(who, at);
+  if (question === 'bag') {
+    if (!bag) return null;
+    A.reading(at.src, at.record);
+    return [Number(at.src), JSON.stringify(FSXBags.counts(bag))];
+  }
+  const q = quantityOf(quantity, 1);
+  if (!bag || q === null || !FSXUses.ITEM.test(itemId)) return null;
+  if (question === 'count') return FSXBags.count(bag, itemId);
+  if (question === 'has') return FSXBags.count(bag, itemId) >= q;
+  const def = question === 'canCarry' ? catalog.items.get(itemId) : null;
+  const mass = def ? FSXBags.massOf(bag, catalog.items) : null;
+  return mass === null ? null : FSXBags.canCarry(bag, def, q, mass);
+});
+
 for (const [name, fn] of Object.entries(api)) exports(name, fn);
 
 globalThis.FSXItems = Object.freeze({
@@ -354,6 +386,27 @@ globalThis.FSXItems = Object.freeze({
     if (!summary) return null;
     const bag = bags.last(record);
     return bag ? { ...summary, version: bag.version, items: bag.items } : { ...summary };
+  },
+  /** The tracked bag of a ready record when it is current, else null. */
+  bag: (record) => (tracking && record.state === 'ready' && !record.repair ? bags.get(record) : null),
+  /** Replace the current bag after a change the adapter decided. */
+  put(record, bag) {
+    bags.put(record, bag);
+    A.outdated(record);
+  },
+  touch: (record) => { if (tracking) touch(record); },
+  /** The bag's mass in grams, or null when it holds an unknown item. */
+  massOf: (bag) => (catalog ? FSXBags.massOf(bag, catalog.items) : null),
+  /** The definition of an item; null while the catalog is not read yet. */
+  definition(itemId) {
+    if (catalog) return catalog.items.get(itemId) || null;
+    checkRegistrations(A.self());
+    return null;
+  },
+  /** The tracked bag changed without a read. */
+  refreshed(record) {
+    const src = A.sourceOf(record.sessionId);
+    if (src !== null && A.player(src) === record) for (const fn of refreshedHooks) fn(src, record);
   },
   /** `fn(src, record)` after each tracked bag read. */
   onRefreshed: (fn) => { refreshedHooks.push(fn); },

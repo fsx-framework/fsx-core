@@ -4,6 +4,7 @@
 //! those are injected at the boundary.
 
 pub mod admin;
+pub mod container_items;
 pub mod containers;
 pub mod data;
 pub mod economy;
@@ -16,6 +17,7 @@ pub mod items_ext;
 pub mod joint;
 pub mod moderation;
 pub mod money;
+pub mod money_any;
 pub mod profile;
 pub mod session;
 pub mod shop;

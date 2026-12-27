@@ -37,7 +37,7 @@ A resource with client scripts must leave out `dependency 'fsx_core'` and start 
 | `fsx_requires` | Modules the resource needs |
 | `fsx_grants` | Capabilities it asks for |
 | `fsx_manage_groups`, `fsx_offers`, `fsx_stashes`, `fsx_data_read` | Groups, offers, stashes and data namespaces it asks for |
-| `fsx_budgets` | Hourly budgets it asks for |
+| `fsx_budgets` | Budgets it asks for |
 
 A declaration is a request. Only what the operator approves takes effect.
 
@@ -61,6 +61,8 @@ local fresh = FSX.readFresh(actor, 'balance')     -- asks the core
 
 Fields are `profile`, `job`, `groups`, `balance`, `accounts`, `inventory`, `status`, `session` and `licenses`. Each needs its read grant. Do not guard a payment with a local read; the core checks the balance itself.
 
+`FSX.inventory.count`, `has` and `canCarry` also answer from memory when `fsx_core` holds `inventory.read` and `inventory` is in [`adapter.client_fields`](configuration.md#adapter). They then return without waiting, so a loop that calls them needs its own `Wait`.
+
 ## Durable calls
 
 Functions that change stored state take an operation ID:
@@ -73,7 +75,7 @@ local receipt, err = FSX.money.transfer(actor,
     { toCharacterId = target, amount = '12550', reason = 'gift' }, id)
 
 if receipt and receipt.status == 'committed' then
-    -- done, and safe on disk
+    -- done
 elseif receipt then
     -- declined: receipt.reason says why; nothing changed
 elseif err.code == 'OUTCOME_UNKNOWN' then
@@ -87,7 +89,26 @@ end
 
 Functions that reach the core wait inside a coroutine. Elsewhere, pass a final callback `function(value, err)`. Command and RPC handlers already run in a coroutine.
 
-Money amounts are strings in minor units.
+Money amounts are strings in minor units. One call moves at most 100 units of an item.
+
+## Quick calls
+
+With `quick_calls = true` in `[adapter]`, `fsx_core` answers simple changes at once and hands them to the core right after. Scripts call the same functions and get the same receipts, only sooner. It is off by default.
+
+| Call | Quick unless |
+|---|---|
+| `FSX.money.pay` | The resource has a pay budget, or `economy.clearing_floor` is set |
+| `FSX.money.charge` | It names `toGroup` |
+| `FSX.money.move` | |
+| `FSX.inventory.grant` | The item is unique, or it has metadata |
+| `FSX.inventory.takeItem` | The item is unique |
+| `FSX.data.set` | `fsx_core` does not know the stored version yet, or `expectedVersion` is a different one |
+
+This applies to calls without a callback, on the actor's own character. Everything else waits for the core as usual. So does a quick call that may be declined, for example with too little money or a full bag.
+
+A quick receipt has no `sequence`, and a money receipt no `ledgerId`. `FSX.operation.get(actor, id)` waits for the core and returns the stored receipt with both.
+
+**What a crash can lose.** If FXServer crashes or the machine loses power, changes answered in the last moments may not be saved, although the script received `committed`. A restart of the core or of `fsx_core` loses nothing. Leave the setting off if every `committed` must already be on disk.
 
 ## Errors
 
@@ -175,13 +196,13 @@ Events arrive after the commit and only for data the resource may read. Treat th
 | `character` | `list`, `create`, `setProfile`, `select`, `logout`, `delete`, `lookup`, `rename`, `forceDelete`, `setSlots` |
 | `operation` | `new`, `get`, `resolve`, `recent` |
 | `groups` | `has`, `count`, `countType`, `catalog`, `members`, `assign`, `remove`, `setPrimary`, `setDuty`, `membersAny`, `assignAny`, `removeAny`, `setPrimaryAny` |
-| `money` | `transfer`, `move`, `pay`, `charge`, `history`, `groupBalance`, `groupMove`, `setPayroll` |
+| `money` | `transfer`, `move`, `pay`, `charge`, `payAny`, `chargeAny`, `balanceAny`, `history`, `groupBalance`, `groupMove`, `setPayroll` |
 | `accounts` | `create`, `list`, `get`, `history`, `addMember`, `removeMember`, `setRole`, `deposit`, `withdraw`, `transfer` |
 | `invoice` | `create`, `pay`, `cancel`, `list`, `createAny`, `cancelAny` |
-| `inventory` | `list`, `catalog`, `count`, `has`, `canCarry`, `move`, `transfer`, `give`, `drop`, `drops`, `use`, `onUse`, `requestUse`, `grant`, `take`, `takeItem`, `setMetadata`, `setBagLimit` |
+| `inventory` | `list`, `catalog`, `count`, `has`, `canCarry`, `move`, `transfer`, `give`, `drop`, `drops`, `use`, `onUse`, `requestUse`, `grant`, `take`, `takeItem`, `setMetadata`, `setBagLimit`, `grantTo`, `takeFrom`, `listContainer` |
 | `stash` | `define`, `remove` |
 | `shop`, `status` | `shop.offer`, `shop.purchase`, `status.adjust` |
-| `vehicles` | `list`, `get`, `listByOwner`, `listOut`, `register`, `setStored`, `setProps`, `transfer`, `setKeys`, `setPlate`, `deregister`, `spawn`, `despawn`, `fromEntity`, `entityOf` |
+| `vehicles` | `list`, `get`, `listByOwner`, `listOut`, `register`, `setStored`, `setProps`, `transfer`, `setKeys`, `setPlate`, `deregister`, `registerAny`, `transferAny`, `spawn`, `despawn`, `fromEntity`, `entityOf` |
 | `data` | `get`, `set`, `getShared`, `listShared`, `setShared`, `getAccount`, `setAccount` |
 | `session` | `save`, `setState` |
 | `licenses` | `issue`, `suspend`, `revoke`, `list`, `check` |
@@ -189,7 +210,15 @@ Events arrive after the commit and only for data the resource may read. Treat th
 | `buckets` | `set`, `get`, `players`, `setEntity`, `lockdown` |
 | Helpers | `command`, `commands.list`, `rpc.register`, `rpc.ask`, `on`, `notify`, `cron`, `log`, `locale`, `rateLimit`, `triggerClients` |
 
-Functions ending in `Any`, and others that take no actor, act as the resource itself, for work that no player started.
+Functions ending in `Any`, and others that take no actor, act as the resource itself, for work that no player started. The character may be offline. Their operation ID comes from `FSX.operation.new(nil)`:
+
+```lua
+local id = FSX.operation.new(nil)
+local receipt, err = FSX.money.payAny(
+    { characterId = characterId, amount = '50000', reason = 'refund' }, id)
+```
+
+`grantTo`, `takeFrom` and `listContainer` work on stashes that the resource defined with `FSX.stash.define`, and with `vehicle.read` on the trunk and glovebox of any registered vehicle. `FSX.vehicles.setProps` with `nil` in place of the actor changes any vehicle.
 
 ## Client
 

@@ -13,6 +13,7 @@ use crate::money::{
     PayrollOutcome,
 };
 use crate::outcome::{Answer, Fault, Refusal};
+use fsx_domain::container_items::{GrantTo, TakeFrom};
 use fsx_domain::containers::StashId;
 use fsx_domain::containers::{ContainerRef, DropId, DropStack, GiveStack, TransferStack};
 use fsx_domain::economy::{Transfer, WalletState};
@@ -31,7 +32,7 @@ use fsx_domain::status::{AdjustStatus, StatusId, UseItem};
 use fsx_domain::vehicles::{
     RegisterVehicle, SetKeys, SetProps, SetStored, TransferVehicle, Vehicle, VehicleId,
 };
-use fsx_domain::vehicles_ext::{Deregister, SetPlate};
+use fsx_domain::vehicles_ext::{Deregister, RegisterAny, RegisterBudget, SetPlate, TransferAny};
 use fsx_types::{AccountId, CharacterId, EraId, ErrorCode, OperationId, ResourceName};
 
 /// The stable actor a receipt is scoped to: the account during selection,
@@ -98,14 +99,15 @@ pub struct Membership {
     pub label: Label,
     pub grade_label: Label,
     pub kind: GroupType,
-    pub manager_min_grade: Grade,
+    /// `None`: no grade manages the group.
+    pub manager_min_grade: Option<Grade>,
     pub default_duty: bool,
 }
 
 impl Membership {
     /// The member may manage the group: the job view's `isBoss`.
     pub fn boss(&self) -> bool {
-        self.grade >= self.manager_min_grade
+        self.manager_min_grade.is_some_and(|m| self.grade >= m)
     }
 }
 
@@ -133,6 +135,9 @@ impl GroupState {
         self.job_group().and_then(|p| self.membership(p))
     }
 }
+
+/// The group's manager grade, if it has one, and its members.
+pub type MemberRows = (Option<Grade>, Vec<MemberView>);
 
 /// One member of a group as `groups.members` shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +183,8 @@ pub enum VehicleChange {
     /// By the resource's grant.
     Plate(SetPlate),
     Deregister(Deregister),
+    /// by the resource's grant.
+    TransferAny(TransferAny),
 }
 
 impl VehicleChange {
@@ -189,6 +196,7 @@ impl VehicleChange {
             VehicleChange::Keys(c) => &c.vehicle,
             VehicleChange::Plate(c) => &c.vehicle,
             VehicleChange::Deregister(c) => &c.vehicle,
+            VehicleChange::TransferAny(c) => &c.vehicle,
         }
     }
 }
@@ -409,12 +417,12 @@ pub trait Storage: crate::identity::IdentityStorage + crate::admin::AdminStorage
     }
 
     /// Up to `limit` active members of a group in character order, with
-    /// the group's manager grade. Writes nothing. `INVALID_ARGUMENT` for a
+    /// the group's manager grade, if it has one. Writes nothing. `INVALID_ARGUMENT` for a
     /// group that is not defined.
     fn group_members(
         &mut self,
         query: MemberQuery<'_>,
-    ) -> Result<Result<(Grade, Vec<MemberView>), Refusal>, Fault> {
+    ) -> Result<Result<MemberRows, Refusal>, Fault> {
         let _ = query;
         Ok(Err(unsupported()))
     }
@@ -625,6 +633,18 @@ pub trait Storage: crate::identity::IdentityStorage + crate::admin::AdminStorage
         Ok(Vec::new())
     }
 
+    /// What is left of `resource`'s hourly `budget` for `item`.
+    fn items_left(
+        &mut self,
+        resource: &ResourceName,
+        item: &fsx_domain::inventory::ItemId,
+        budget: u32,
+        now: i64,
+    ) -> Result<u32, Fault> {
+        let _ = (resource, item, budget, now);
+        Ok(0)
+    }
+
     /// `inventory.grant` by the ready character in `scope`:
     /// issue into a character's bag under the resource's hourly `budget`
     /// for the item (`BUDGET_EXCEEDED` beyond it).
@@ -687,14 +707,28 @@ pub trait Storage: crate::identity::IdentityStorage + crate::admin::AdminStorage
     }
 
     /// `vehicle.register` by the ready character in `scope`, under the
-    /// resource's hourly `budget` for the model. Returns the answer and,
+    /// resource's hourly `budget`. Returns the answer and,
     /// for a new commit, the vehicle's `vehicle.changed` event.
     fn register_vehicle(
         &mut self,
         scope: &Scope,
         era: &EraId,
         input: &RegisterVehicle,
-        budget: u32,
+        budget: RegisterBudget,
+        now: i64,
+    ) -> Result<(Answer, Vec<crate::vehicles::VehicleEvent>), Fault> {
+        let _ = (scope, era, input, budget, now);
+        Ok((Err(no_vehicles()), Vec::new()))
+    }
+
+    /// `vehicle.registerAny`, resource-level, under the same
+    /// budgets.
+    fn register_vehicle_any(
+        &mut self,
+        scope: &Scope,
+        era: &EraId,
+        input: &RegisterAny,
+        budget: RegisterBudget,
         now: i64,
     ) -> Result<(Answer, Vec<crate::vehicles::VehicleEvent>), Fault> {
         let _ = (scope, era, input, budget, now);
@@ -764,6 +798,16 @@ pub trait Storage: crate::identity::IdentityStorage + crate::admin::AdminStorage
         group: &GroupId,
     ) -> Result<Result<(i64, fsx_domain::economy::Currency), Refusal>, Fault> {
         let _ = (character, group);
+        Ok(Err(no_money()))
+    }
+
+    /// `money.balanceAny`: the balances of a character, online or not, or
+    /// of a group account. Writes nothing.
+    fn holder_balances(
+        &mut self,
+        holder: &fsx_domain::money_any::MoneyHolder,
+    ) -> Result<Result<crate::money::HolderBalances, Refusal>, Fault> {
+        let _ = holder;
         Ok(Err(no_money()))
     }
 
@@ -849,6 +893,47 @@ pub trait Storage: crate::identity::IdentityStorage + crate::admin::AdminStorage
     ) -> Result<Answer, Fault> {
         let _ = (scope, era, input, now);
         Ok(Err(no_inventory()))
+    }
+
+    /// `inventory.listContainer`: a page of a runtime stash
+    /// `resource` defined or of a vehicle's part.
+    fn resource_container_page(
+        &mut self,
+        resource: &ResourceName,
+        container: &ContainerRef,
+        after: u32,
+        limit: u32,
+        now: i64,
+    ) -> Result<Result<ContainerPage, Refusal>, Fault> {
+        let _ = (resource, container, after, limit, now);
+        Ok(Err(no_inventory()))
+    }
+
+    /// `inventory.grantTo`, resource-level, under the
+    /// resource's hourly `budget` for the item. Returns the answer and, for
+    /// a new commit, the container's event.
+    fn grant_to_container(
+        &mut self,
+        scope: &Scope,
+        era: &EraId,
+        input: &GrantTo,
+        budget: u32,
+        now: i64,
+    ) -> Result<(Answer, Vec<ContainerEvent>), Fault> {
+        let _ = (scope, era, input, budget, now);
+        Ok((Err(no_inventory()), Vec::new()))
+    }
+
+    /// `inventory.takeFrom`, resource-level.
+    fn take_from_container(
+        &mut self,
+        scope: &Scope,
+        era: &EraId,
+        input: &TakeFrom,
+        now: i64,
+    ) -> Result<(Answer, Vec<ContainerEvent>), Fault> {
+        let _ = (scope, era, input, now);
+        Ok((Err(no_inventory()), Vec::new()))
     }
 
     /// The defining resource of a live runtime stash; `None` for a

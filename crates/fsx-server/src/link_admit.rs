@@ -50,6 +50,8 @@ pub struct Charge {
     /// A gameplay call's resource and actor; a resource-level read has no
     /// actor.
     business: Option<(ResourceName, Option<SessionId>)>,
+    /// A change the adapter decided: held outside the slots.
+    decided: bool,
     inbound: usize,
     /// Outbound bytes still reserved.
     outbound: usize,
@@ -310,6 +312,7 @@ impl Budget {
         self.reserved += outbound;
         Ok(Charge {
             business: Some((resource.clone(), actor.cloned())),
+            decided: false,
             inbound,
             outbound,
         })
@@ -338,9 +341,30 @@ impl Budget {
         self.reserved += outbound;
         Ok(Charge {
             business: None,
+            decided: false,
             inbound,
             outbound,
         })
+    }
+
+    /// Admit a change the adapter already answered: never refused, and
+    /// counted apart, so it takes no room from lifecycle work. The adapter
+    /// bounds how many it has open. It pays its rate, so that the
+    /// calls after it wait.
+    pub fn admit_decided(
+        &mut self,
+        resource: &ResourceName,
+        actor: Option<&SessionId>,
+        now: Instant,
+    ) -> Charge {
+        self.rates.charge(resource, actor, now);
+        self.reserved += SMALL_FRAME;
+        Charge {
+            business: None,
+            decided: true,
+            inbound: 0,
+            outbound: SMALL_FRAME,
+        }
     }
 
     /// Whether `bytes` more request bytes fit beside those in flight.
@@ -411,7 +435,9 @@ impl Budget {
                 }
             }
             None => {
-                self.control -= 1;
+                if !charge.decided {
+                    self.control -= 1;
+                }
                 self.inbound_control -= charge.inbound;
             }
         }

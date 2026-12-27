@@ -263,6 +263,52 @@ pub const CAPABILITIES: &[Capability] = &[
         module: "economy",
         durable: true,
     },
+    // Resource-level money.
+    Capability {
+        name: "money.pay_any",
+        module: "economy",
+        durable: true,
+    },
+    Capability {
+        name: "money.charge_any",
+        module: "economy",
+        durable: true,
+    },
+    Capability {
+        name: "money.read_any",
+        module: "economy",
+        durable: false,
+    },
+    Capability {
+        name: "vehicle.transfer_any",
+        module: "vehicles",
+        durable: true,
+    },
+    Capability {
+        name: "vehicle.register_any",
+        module: "vehicles",
+        durable: true,
+    },
+    Capability {
+        name: "vehicle.update_any",
+        module: "vehicles",
+        durable: false,
+    },
+    Capability {
+        name: "inventory.grant_container",
+        module: "inventory",
+        durable: true,
+    },
+    Capability {
+        name: "inventory.take_container",
+        module: "inventory",
+        durable: true,
+    },
+    Capability {
+        name: "inventory.read_container",
+        module: "inventory",
+        durable: false,
+    },
     Capability {
         name: "inventory.read",
         module: "inventory",

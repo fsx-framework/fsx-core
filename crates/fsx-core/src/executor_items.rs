@@ -14,6 +14,7 @@ use crate::executor::At;
 use crate::outcome::Fault;
 use crate::projection::Fields;
 use crate::storage::{Actor, Scope, Storage};
+use fsx_domain::inventory::ItemId;
 use fsx_domain::items::{GrantItems, SetMetadata, TakeItems};
 use fsx_domain::items_ext::{SetBagLimit, TakeItem};
 use fsx_types::{CharacterId, OperationId, ResourceName};
@@ -55,11 +56,18 @@ pub enum ItemCommand {
         operation: OperationId,
         input: SetBagLimit,
     },
+    /// What is left of the resource's hourly `budget` for an item.
+    Left {
+        at: At,
+        resource: ResourceName,
+        item: ItemId,
+        budget: u32,
+    },
 }
 
 impl ItemCommand {
     pub fn mutates(&self) -> bool {
-        true
+        !matches!(self, ItemCommand::Left { .. })
     }
 
     /// A static name for the command's kind, for bounded diagnostics.
@@ -70,11 +78,13 @@ impl ItemCommand {
             ItemCommand::SetMetadata { .. } => "inventory.setMetadata",
             ItemCommand::TakeItem { .. } => "inventory.takeItem",
             ItemCommand::SetBagLimit { .. } => "inventory.setBagLimit",
+            ItemCommand::Left { .. } => "inventory.left",
         }
     }
 
-    fn parts(&self) -> (&At, &ResourceName, &OperationId, Option<&CharacterId>) {
-        match self {
+    fn parts(&self) -> Option<(&At, &ResourceName, &OperationId, Option<&CharacterId>)> {
+        Some(match self {
+            ItemCommand::Left { .. } => return None,
             ItemCommand::Grant {
                 at,
                 resource,
@@ -106,7 +116,7 @@ impl ItemCommand {
                 operation,
                 input,
             } => (at, resource, operation, input.character.as_ref()),
-        }
+        })
     }
 }
 
@@ -122,7 +132,19 @@ impl<S: Storage> Worker<S> {
         command: ItemCommand,
         now: i64,
     ) -> Result<Response, Fault> {
-        let (at, resource, operation, target) = command.parts();
+        if let ItemCommand::Left {
+            resource,
+            item,
+            budget,
+            ..
+        } = &command
+        {
+            let left = self.storage.items_left(resource, item, *budget, now)?;
+            return Ok(Response::Value(serde_json::json!({ "left": left })));
+        }
+        let Some((at, resource, operation, target)) = command.parts() else {
+            return Err(Fault::Executor("an item command without parts".into()));
+        };
         let (at, resource, operation) = (at.clone(), resource.clone(), operation.clone());
         let target = target.cloned();
         let character = match self.ready(&at) {
@@ -146,6 +168,9 @@ impl<S: Storage> Worker<S> {
             }
             ItemCommand::TakeItem { input, .. } => {
                 self.storage.take_item(&scope, &self.era, input, now)?
+            }
+            ItemCommand::Left { .. } => {
+                return Err(Fault::Executor("an item command without parts".into()));
             }
             ItemCommand::SetBagLimit { input, .. } => {
                 self.storage.set_bag_limit(&scope, &self.era, input, now)?

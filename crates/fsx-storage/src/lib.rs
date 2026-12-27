@@ -30,6 +30,8 @@ pub mod retention;
 pub mod shop;
 pub mod status;
 pub mod tx;
+mod unmanaged;
+pub(crate) mod vehicle_register;
 pub mod vehicles;
 pub mod vehicles_ext;
 pub mod world;

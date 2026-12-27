@@ -88,7 +88,7 @@ fn seen(input: &Object, name: &str) -> Result<SeenVersion, Refusal> {
     }
 }
 
-fn cursor(input: &Object) -> Result<Option<String>, Refusal> {
+pub(crate) fn cursor(input: &Object) -> Result<Option<String>, Refusal> {
     match input.get("cursor") {
         None => Ok(None),
         Some(Value::Str(s)) if !s.is_empty() && s.len() <= 96 => Ok(Some(s.clone())),
@@ -99,7 +99,7 @@ fn cursor(input: &Object) -> Result<Option<String>, Refusal> {
 /// A wire container reference: `{kind: "bag"}`, `{kind: "stash", id}`,
 /// `{kind: "drop", id}` or `{kind: "vehicle", id, part}`, exactly. No
 /// reference names another character.
-fn container(v: Option<&Value>) -> Result<ContainerRef, Refusal> {
+pub(crate) fn container(v: Option<&Value>) -> Result<ContainerRef, Refusal> {
     let bad = || {
         invalid(
             "a container is {kind: bag}, {kind: stash, id}, {kind: drop, id} or {kind: vehicle, id, part}",

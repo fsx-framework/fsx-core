@@ -5,8 +5,8 @@
 //! seed the configured definitions as a new policy revision, or confirm the
 //! world already holds them; `check` reports whether seeding is pending.
 //! A change that would drop a grade or group with members refuses startup
-//! with the exact group and grade. With groups disabled nothing is read or
-//! written, so its data is preserved.
+//! with the exact group and grade. With groups disabled the stored policy
+//! is only read, so its data is preserved.
 
 use crate::config::Config;
 use crate::{Failure, LOCK_WAIT, load, log, unix_now};
@@ -29,6 +29,7 @@ fn status_json(s: &PolicyStatus) -> Value {
 /// Returns the status to report, or None when groups are disabled.
 pub fn seed(cfg: &Config, conn: &mut Connection) -> Result<Option<Value>, StorageError> {
     if !enabled(cfg) {
+        group_seed::without_policy(conn)?;
         return Ok(None);
     }
     let status = group_seed::seed(conn, &cfg.policy, unix_now())?;

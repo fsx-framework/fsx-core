@@ -15,8 +15,8 @@ use crate::groups::{
 };
 use crate::identity::{SqliteStorage, commit, integrity, outside_era, receipt, record};
 use fsx_core::outcome::{Answer, Fault, Refusal};
-use fsx_core::storage::{Actor, MemberQuery, MemberView, Scope};
-use fsx_domain::groups::{Grade, ManageAny, PrimaryChange, SetPrimary, StaffChange};
+use fsx_core::storage::{Actor, MemberQuery, MemberRows, MemberView, Scope};
+use fsx_domain::groups::{ManageAny, PrimaryChange, SetPrimary, StaffChange};
 use fsx_domain::identity::DisplayName;
 use fsx_types::{CharacterId, EraId, ErrorCode};
 use rusqlite::params;
@@ -147,11 +147,11 @@ pub(crate) fn manage_any(
 }
 
 /// A page of a group's active members in character order, with the
-/// group's manager grade. `INVALID_ARGUMENT` for a group not defined.
+/// group's manager grade, if it has one. `INVALID_ARGUMENT` for a group not defined.
 pub(crate) fn members(
     s: &mut SqliteStorage,
     query: MemberQuery<'_>,
-) -> Result<Result<(Grade, Vec<MemberView>), Refusal>, Fault> {
+) -> Result<Result<MemberRows, Refusal>, Fault> {
     if !s.modules.groups {
         return Ok(Err(disabled()));
     }

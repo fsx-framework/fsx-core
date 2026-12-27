@@ -40,6 +40,9 @@ pub struct SqliteStorage {
     /// The payroll interval this process last ran or found run, so later
     /// ticks in it read nothing.
     pub(crate) payroll_considered: Option<i64>,
+    /// `money.payAny` payments into group accounts within the budget
+    /// window, read from the ledger once.
+    pub(crate) group_pays: Option<crate::money::budget::GroupPays>,
     /// `[inventory.drops]`, when configured.
     pub(crate) drops: Option<fsx_domain::containers::DropSettings>,
     /// `[items.<id>.use]` by item: what `inventory.use` removes and changes.
@@ -73,6 +76,7 @@ impl SqliteStorage {
             identity_admin: crate::identity_admin::Settings::default(),
             world_keys: None,
             payroll_considered: None,
+            group_pays: None,
             drops: None,
             uses: std::collections::BTreeMap::new(),
             vehicles: None,
@@ -682,16 +686,7 @@ impl Storage for SqliteStorage {
     fn group_members(
         &mut self,
         query: fsx_core::storage::MemberQuery<'_>,
-    ) -> Result<
-        Result<
-            (
-                fsx_domain::groups::Grade,
-                Vec<fsx_core::storage::MemberView>,
-            ),
-            Refusal,
-        >,
-        Fault,
-    > {
+    ) -> Result<Result<fsx_core::storage::MemberRows, Refusal>, Fault> {
         crate::groups_ext::members(self, query)
     }
 
@@ -873,6 +868,16 @@ impl Storage for SqliteStorage {
         crate::inventory::drops::expire(self, era, now, only, limit)
     }
 
+    fn items_left(
+        &mut self,
+        resource: &fsx_types::ResourceName,
+        item: &fsx_domain::inventory::ItemId,
+        budget: u32,
+        now: i64,
+    ) -> Result<u32, Fault> {
+        crate::inventory::grants::left(&self.conn, resource, item, budget, now)
+    }
+
     fn grant_items(
         &mut self,
         scope: &Scope,
@@ -939,10 +944,21 @@ impl Storage for SqliteStorage {
         scope: &Scope,
         era: &EraId,
         input: &fsx_domain::vehicles::RegisterVehicle,
-        budget: u32,
+        budget: fsx_domain::vehicles_ext::RegisterBudget,
         now: i64,
     ) -> Result<(Answer, Vec<fsx_core::vehicles::VehicleEvent>), Fault> {
-        crate::vehicles::register(self, scope, era, input, budget, now)
+        crate::vehicle_register::register(self, scope, era, input, budget, now)
+    }
+
+    fn register_vehicle_any(
+        &mut self,
+        scope: &Scope,
+        era: &EraId,
+        input: &fsx_domain::vehicles_ext::RegisterAny,
+        budget: fsx_domain::vehicles_ext::RegisterBudget,
+        now: i64,
+    ) -> Result<(Answer, Vec<fsx_core::vehicles::VehicleEvent>), Fault> {
+        crate::vehicle_register::register_any(self, scope, era, input, budget, now)
     }
 
     fn change_vehicle(
@@ -989,6 +1005,13 @@ impl Storage for SqliteStorage {
         group: &fsx_domain::groups::GroupId,
     ) -> Result<Result<(i64, fsx_domain::economy::Currency), Refusal>, Fault> {
         crate::money::ops::group_balance(self, character, group)
+    }
+
+    fn holder_balances(
+        &mut self,
+        holder: &fsx_domain::money_any::MoneyHolder,
+    ) -> Result<Result<fsx_core::money::HolderBalances, Refusal>, Fault> {
+        crate::money::any::balances(self, holder)
     }
 
     fn invoices(
@@ -1054,6 +1077,52 @@ impl Storage for SqliteStorage {
         now: i64,
     ) -> Result<Answer, Fault> {
         crate::inventory::runtime::remove(self, scope, era, input, now)
+    }
+
+    fn resource_container_page(
+        &mut self,
+        resource: &fsx_types::ResourceName,
+        container: &fsx_domain::containers::ContainerRef,
+        after: u32,
+        limit: u32,
+        now: i64,
+    ) -> Result<Result<fsx_core::containers::ContainerPage, Refusal>, Fault> {
+        if !self.modules.inventory {
+            return Ok(Err(Refusal::new(
+                ErrorCode::Unsupported,
+                "inventory is not enabled",
+            )));
+        }
+        crate::inventory::container_items::page(
+            &self.conn,
+            resource.as_str(),
+            container,
+            self.vehicles.as_ref(),
+            after,
+            limit,
+            now,
+        )
+    }
+
+    fn grant_to_container(
+        &mut self,
+        scope: &Scope,
+        era: &EraId,
+        input: &fsx_domain::container_items::GrantTo,
+        budget: u32,
+        now: i64,
+    ) -> Result<(Answer, Vec<fsx_core::containers::ContainerEvent>), Fault> {
+        crate::inventory::container_items::apply_grant_to(self, scope, era, input, budget, now)
+    }
+
+    fn take_from_container(
+        &mut self,
+        scope: &Scope,
+        era: &EraId,
+        input: &fsx_domain::container_items::TakeFrom,
+        now: i64,
+    ) -> Result<(Answer, Vec<fsx_core::containers::ContainerEvent>), Fault> {
+        crate::inventory::container_items::apply_take_from(self, scope, era, input, now)
     }
 
     fn runtime_stash_owner(

@@ -97,6 +97,7 @@ pub fn open(path: &Path, access: Access) -> Result<Connection, StorageError> {
     };
     conn.execute_batch(setup)
         .map_err(|e| StorageError::failed("storage settings", e))?;
+    crate::unmanaged::prepare(&conn).map_err(|e| StorageError::failed("storage settings", e))?;
     let settings = Settings::read(&conn)?;
     let durable = access == Access::ReadOnly || settings.synchronous == 2;
     if settings.journal_mode != "wal"

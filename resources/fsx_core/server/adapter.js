@@ -30,8 +30,8 @@
  *   Ready group counts live in server/roster.js, fed by the same views.
  * - Containers: each changed stash, drop or vehicle part of a
  *   `containers` frame is an `inventory.container` notice for registered
- *   resources holding inventory.read, a stash only for resources whose
- *   registration lists it. A container call's
+ *   resources holding inventory.read, a stash only for resources that may
+ *   open it. A container call's
  *   callback runs after the notices queued before its result. The
  *   resource-level reads inventory.drops, inventory.catalog and vehicle.get
  *   carry no session.
@@ -64,7 +64,7 @@ const SELF = GetCurrentResourceName();
 const crypto = require('node:crypto');
 const CONVAR = 'fsx_link';
 const REMOVED = 'removed';
-const SDK_VERSION = '1.0.4';
+const SDK_VERSION = '1.1.0';
 const MARK = '[fsx] ';
 /** Binds in flight at once; the core reserves 64 lifecycle slots per link. */
 const BIND_WINDOW = 32;
@@ -120,6 +120,12 @@ function notify(hook, ...args) {
 }
 
 /**
+ * What server/quick.js does for calls answered by the adapter. Without it
+ * every call takes the normal way.
+ */
+let quick = { hold: () => false, flush: () => true, normal: () => () => {}, mint() {}, block: () => null, ended() {}, stopped() {}, stop() {} };
+
+/**
  * The optional frames asked for at each hello: `money.changed` events,
  * which the adapter delivers itself, and what observers need.
  */
@@ -167,7 +173,7 @@ const bindQueue = [];
 let bindsInFlight = 0;
 
 function newRecord(license) {
-  return {
+  return Fresh.watch({
     nonce: crypto.randomBytes(16).toString('hex'),
     license,
     state: 'queued', // queued | binding | selecting | loading | ready
@@ -182,7 +188,7 @@ function newRecord(license) {
     repair: null, // the view's outstanding repair, see view.js
     pendingSelect: null,
     attempts: 0,
-  };
+  });
 }
 
 function licenseOf(src) {
@@ -245,8 +251,20 @@ function fence(kind, payload, attempt = 0) {
   if (refused) retry(refused.code);
 }
 
+/**
+ * The handles of this session, or of all, are no longer current. The SDK
+ * makes operation IDs itself for the handles it knows.
+ */
+function ended(sessionId) {
+  if (typeof TriggerEvent !== 'function') return;
+  if (sessionId !== null) quick.ended(sessionId);
+  if (sessionId) TriggerEvent('fsx_core:ended', sessionId);
+  else if (sessionId === undefined) TriggerEvent('fsx_core:ended');
+}
+
 function closeRecord(record, reason) {
   View.closed(record);
+  ended(record.sessionId);
   if (record.sessionId) bySession.delete(record.sessionId);
   record.state = 'closed';
   fence('close', { nonce: record.nonce, reason });
@@ -465,10 +483,12 @@ function consumer() {
 
 on('onResourceStop', (name) => {
   if (name === SELF) {
+    quick.stop();
     if (link) link.stop();
     return;
   }
   events.drop(name);
+  quick.stopped(name);
   const entry = consumers.stopped(name);
   if (entry) fence('retire', { resource: name, instance: entry.instance });
 });
@@ -505,10 +525,31 @@ function emit(event, payload, sessionId = null) {
 const Roster = FSXRoster.create();
 // Player references (server/ids.js), fed by the same place/drop calls.
 const Ids = FSXIds.create();
+/** Fields scripts keep between reads (server/fresh.js). */
+const Fresh = FSXFresh.create({
+  get: (name) => (typeof GetConvarInt === 'function' ? GetConvarInt(name, 0) : GetConvar(name, '0')),
+  set: (name, value) => SetConvar(name, value),
+});
+
 const Index = Object.freeze({
   place(record) { Roster.place(record); Ids.place(record); },
   drop(record) { Roster.drop(record); Ids.drop(record); },
 });
+
+/**
+ * Tell observers and handlers that `fields` of a ready view changed;
+ * `bagKnown` when the adapter already holds the bag the change left.
+ */
+function viewChanged(src, record, fields, bagKnown = false) {
+  notify('changed', src, record, record.rev, fields, bagKnown);
+  const actor = handleOf(record);
+  events.emit('player.changed', (sub, name) => {
+    if (!watches(sub, record)) return null;
+    const grants = grantsOf(name);
+    const shown = fields.filter((f) => FSXView.readable(grants, f) && (!sub.fields || sub.fields.includes(f)));
+    return shown.length > 0 ? { actor, rev: String(record.rev), fields: shown } : null;
+  });
+}
 
 const View = FSXView.create({
   lookup: (sessionId) => {
@@ -518,15 +559,8 @@ const View = FSXView.create({
   },
   request: (kind, payload, cb) => (link ? link.request(kind, payload, {}, cb) : err('UNAVAILABLE', 'core link is not active', 'backoff')),
   rebind: (src, record, why) => rebind(src, record, why),
-  changed: (src, record, rev, fields) => {
-    notify('changed', src, record, rev, fields);
-    const actor = handleOf(record);
-    events.emit('player.changed', (sub, name) => {
-      if (!watches(sub, record)) return null;
-      const grants = grantsOf(name);
-      const shown = fields.filter((f) => FSXView.readable(grants, f) && (!sub.fields || sub.fields.includes(f)));
-      return shown.length > 0 ? { actor, rev: String(rev), fields: shown } : null;
-    });
+  changed: (src, record, _rev, fields) => {
+    if (!quick.hold(src, record, fields)) viewChanged(src, record, fields);
   },
   resynced: (src, record, rev) => {
     notify('resynced', src, record);
@@ -635,7 +669,9 @@ function sendResource(who, c, waited) {
   const payload = { resource: who.name, instance, method, input };
   // A resource-level write and its receipt lookups.
   if (operationId !== undefined && operationId !== null) payload.operationId = operationId;
+  const settled = quick.normal(who, method, input, operationId, null);
   const refused = link.request('call', payload, {}, (r) => {
+    settled(r.error);
     const entry = consumers.get(who.name);
     if (!entry || entry.instance !== instance) return;
     if (r.error) {
@@ -645,6 +681,7 @@ function sendResource(who, c, waited) {
     const out = onValue ? onValue(r.value) : { value: r.value };
     cb(out.error ? null : out.value, out.error || null);
   });
+  if (refused) settled(refused);
   return refused || null;
 }
 
@@ -688,7 +725,9 @@ function send(who, c, waited) {
   };
   if (operationId !== undefined && operationId !== null) payload.operationId = operationId;
   const instance = who.entry.instance;
+  const settled = quick.normal(who, method, input, operationId, at.record);
   const refused = link.request('call', payload, { onRequestId: opts.onRequestId }, (r) => {
+    settled(r.error);
     const entry = consumers.get(who.name);
     const delivered = entry && entry.instance === instance;
     if (r.error) {
@@ -720,6 +759,7 @@ function send(who, c, waited) {
     if (delivered) cb(out.error ? null : out.value, out.error || null);
   });
   // A local refusal sent nothing, so there is nothing to fence.
+  if (refused) settled(refused);
   return refused || null;
 }
 
@@ -757,16 +797,20 @@ function containerNotice(c) {
  * that caused it, or on its own from the core's drop timer. Each entry is
  * one `inventory.container` notice for every registration of a registered
  * resource holding inventory.read; a stash only for resources whose
- * registration lists it. A notice authorizes nothing.
+ * registration lists it, and a runtime stash for the resource that defined
+ * it and for those listing `@<that resource>`. A notice authorizes nothing.
  */
 function onContainers(changed) {
   for (const c of changed.containers) {
     const notice = containerNotice(c);
     const stash = c.container.kind === 'stash' ? c.container.id : null;
+    const definer = c.container.resource;
+    const opens = (entry, name) => stash === null || entry.stashes.includes(stash)
+      || (definer !== undefined && (name === definer || entry.stashes.includes(`@${definer}`)));
     events.emit('inventory.container', (sub, name) => {
       const entry = consumers.get(name);
       if (!entry || !entry.registered || entry.denied || !entry.grants.includes('inventory.read')) return null;
-      return stash === null || entry.stashes.includes(stash) ? notice : null;
+      return opens(entry, name) ? notice : null;
     });
   }
 }
@@ -778,6 +822,7 @@ function onContainers(changed) {
  */
 function onData(changed) {
   for (const e of changed.events) {
+    notify('data', e);
     const world = !Object.hasOwn(e, 'characterId');
     const notice = Object.freeze(world
       ? { namespace: e.namespace, key: e.key, version: e.version }
@@ -912,8 +957,7 @@ function fenceAfter(at, error) {
 const api = {
   /**
    * A selecting-account handle for a player, or null. Local. Only a
-   * registered resource holding `character.select` may capture one
-   *.
+   * registered resource holding `character.select` may capture one.
    */
   fsxAccount(source) {
     const who = consumer();
@@ -955,17 +999,25 @@ const api = {
     if (who.error) return [null, who.error];
     if (!who.entry.registered) return [null, err('NOT_READY', 'resource is not registered yet', 'refresh')];
     let record;
+    let src;
     if (handleOrSource !== null && typeof handleOrSource === 'object') {
       const at = current(handleOrSource);
       if (!at) return [null, err('STALE_SESSION', 'the handle is no longer current', 'refresh')];
-      record = at.record;
+      ({ record, src } = at);
     } else {
-      record = players.get(finalSource(handleOrSource));
+      src = finalSource(handleOrSource);
+      record = players.get(src);
     }
     if (!record || record.state !== 'ready' || !record.view || record.repair) {
       return [null, err('NOT_READY', 'character is not ready', 'refresh')];
     }
-    return FSXView.read(record.view, record.rev, who.entry.grants, field);
+    const out = FSXView.read(record.view, record.rev, who.entry.grants, field);
+    // The source: the SDK keeps the value until fsx_view_<source % 256> changes.
+    if (out[1] === null) {
+      Fresh.reading(src, record);
+      out.push(Number(src));
+    }
+    return out;
   },
   /** An ordered read of one granted field: `{ value, rev }`. */
   fsxReadFresh(handle, field, cb) {
@@ -996,11 +1048,28 @@ const api = {
     const resourceLevel = handle === undefined || handle === null;
     if (!resourceLevel && !current(handle)) return [null, err('STALE_SESSION', 'the handle is no longer current', 'refresh')];
     const id = link.newOperationId();
+    if (id && !resourceLevel) quick.mint(id, current(handle).record);
     return id ? [id, null] : down();
+  },
+  /**
+   * The first 56 characters of operation IDs only this caller makes: it adds
+   * a count of 12 hex digits, from 1 up, until `fsx_core:ended` comes
+   * without a session. With it a key only this caller gets, which stands
+   * for it in `fsxQuickNow`: `[block, key]`, or null while the link is down.
+   */
+  fsxOperationBlock() {
+    const who = consumer();
+    const id = who.error || !link || !linkActive ? null : link.newOperationId();
+    if (!id) return null;
+    const block = id.slice(0, 56);
+    return [block, quick.block(block, who)];
   },
   /** The ID alone, or null for either refusal. Kept for existing callers. */
   fsxNewOperationId(handle) {
-    return current(handle) && link ? link.newOperationId() : null;
+    const at = current(handle);
+    const id = at && link ? link.newOperationId() : null;
+    if (id) quick.mint(id, at.record);
+    return id;
   },
   fsxCharacterList(handle, cb) {
     return call('character.list', handle, {}, null, cb, (v) => ({ value: v.characters }));
@@ -1030,6 +1099,7 @@ const api = {
         fenceAfter(at, err('OUTCOME_UNKNOWN', 'snapshot missing', 'resolve'));
         return { error: err('OUTCOME_UNKNOWN', 'the character view did not arrive; try again', 'refresh') };
       }
+      ended(at.record.sessionId);
       at.record.generation = v.generation;
       at.record.view = p.view;
       at.record.rev = p.rev;
@@ -1054,6 +1124,7 @@ const api = {
     return call('character.logout', handle, {}, null, cb, (v, at) => {
       emitClosed(at.src, at.record, 'logout');
       View.closed(at.record);
+      ended(at.record.sessionId);
       at.record.generation = v.generation;
       at.record.view = null;
       at.record.rev = null;
@@ -1149,6 +1220,24 @@ for (const [name, fn] of Object.entries(api)) exports(name, fn);
 globalThis.FSXAdapter = Object.freeze({
   call, callAs, callResource, err, consumer, current, roster: Roster, ids: Ids, handleOf, mark, catalog: Catalog, granted, dropAccount,
   observe: (o) => { observers.push(o); },
+  viewChanged,
+  /** What a script keeps of `record` is no longer current (server/fresh.js). */
+  outdated: (record) => Fresh.changed(record),
+  /** Work put off until a view is read (server/fresh.js), and doing it now. */
+  later: (work) => Fresh.later(work),
+  now: () => Fresh.now(),
+  /** A ready player record of nobody, with `view`; no table holds it. */
+  scratch: (view) => Object.assign(newRecord(''), { state: 'ready', view: Object.freeze(view) }),
+  /** What it is told now it may keep until then. */
+  reading: (src, record) => Fresh.reading(src, record),
+  /** server/quick.js takes its place in the call paths. */
+  quick: (hooks) => { quick = hooks; },
+  /** One request of the adapter itself: a local refusal or null. */
+  request: (kind, payload, opts, cb) => (link ? link.request(kind, payload, opts, cb) : err('UNAVAILABLE', 'core link is not active', 'backoff')),
+  /** Send what `fn` requests as one write. */
+  together: (fn) => (link ? link.together(fn) : fn()),
+  /** Whether the link takes new calls: active and not draining. */
+  steady: () => Boolean(link && linkActive && link.state() === 'active'),
   /** Queue an adapter event for every registration (`server.shutdown`). */
   emit: (event, payload) => emit(event, payload),
   self: () => ({ name: SELF, entry: consumers.ensure(SELF) }),
@@ -1175,6 +1264,7 @@ function onState(state, detail) {
     consumers.linkUp(); // a new link starts with empty registries on the core
     bindsInFlight = 0;
     notify('linked', detail.adapter || null);
+    ended();
     rebindAll();
   }
   if (linkActive !== wasActive) {
@@ -1191,6 +1281,7 @@ function onState(state, detail) {
       record.sessionId = null;
     }
     bySession.clear();
+    ended();
     consumers.linkDown(); // a waiting call is answered UNAVAILABLE
   }
 }
@@ -1204,6 +1295,7 @@ function openLink() {
     key: bundle.key,
     required: ['identity'],
     schedule: FSXTurns.soon,
+    before: () => quick.flush(),
     // Opt-in delivery timing for diagnostics, shown by fsxStatus.
     profile: GetConvar('fsx_profile', 'false') === 'true',
     // Hooks from a replaced link are ignored.

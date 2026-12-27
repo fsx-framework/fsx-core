@@ -256,12 +256,13 @@ fn group_value(cfg: &Config, id: &str) -> serde_json::Value {
     )
 }
 
-/// One catalog group: `accountMinGrade` only with an account.
+/// One catalog group: `managerMinGrade` is null when no grade manages it,
+/// `accountMinGrade` only with an account.
 pub(crate) fn group_entry(
     id: &str,
     label: &str,
     kind: &str,
-    manager_min_grade: u8,
+    manager_min_grade: Option<u8>,
     default_duty: bool,
     account_min_grade: Option<u8>,
 ) -> serde_json::Value {

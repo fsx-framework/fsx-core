@@ -20,8 +20,8 @@ pub struct RawEconomy {
     currency: String,
     minor_digits: u32,
     /// The lowest balance the clearing wallet may reach, as `"0"` or a
-    /// negative decimal string. Absent means `"0"`: nothing can be issued
-    /// until an operator sets an explicit floor.
+    /// negative decimal string. Absent means no floor: only grants and
+    /// budgets bound what is issued.
     #[serde(default)]
     clearing_floor: Option<String>,
     /// The default account kind, the kinds and payroll, taken out by
@@ -88,7 +88,7 @@ pub fn config(raw: Option<RawEconomy>, enabled: &[String]) -> Result<Option<Econ
         ));
     }
     let clearing_floor = match raw.clearing_floor.as_deref() {
-        None => Floor::ZERO,
+        None => Floor::NONE,
         Some(text) => Floor::parse(text).map_err(|_| {
             ConfigError("economy.clearing_floor must be \"0\" or a negative decimal string".into())
         })?,

@@ -18,6 +18,8 @@ use crate::cached::Cached;
 use crate::identity::{Entry, SqliteStorage, commit, expect_one, receipt, record};
 use fsx_core::outcome::{Answer, Fault, Refusal, Status};
 use fsx_core::storage::Scope;
+use fsx_domain::inventory::{Contents, ItemId};
+use fsx_domain::items::{ItemInstanceId, Metadata};
 use fsx_domain::items_ext::{BAG_LIMIT_VERSION, SetBagLimit, TAKE_ITEM_VERSION, TakeItem, matches};
 use fsx_types::{CharacterId, EraId, ErrorCode, ReceiptReason};
 use rusqlite::{Connection, params};
@@ -55,6 +57,28 @@ fn target_bag(conn: &Connection, target: &CharacterId) -> Result<Option<Bag>, Fa
     load_bag(conn, target)?
         .map(Some)
         .ok_or_else(|| Fault::Integrity("an active character has no bag".into()))
+}
+
+/// The instances of `item` in `contents` that the metadata match `pattern`
+/// admits; none without a pattern.
+pub(super) fn matching(
+    conn: &Connection,
+    contents: &Contents,
+    item: &ItemId,
+    pattern: Option<&Metadata>,
+) -> Result<BTreeSet<ItemInstanceId>, Fault> {
+    let mut out = BTreeSet::new();
+    let Some(pattern) = pattern else {
+        return Ok(out);
+    };
+    for st in contents.stacks().iter().filter(|st| st.item == *item) {
+        if let Some(i) = &st.instance
+            && matches(pattern, &instances::metadata(conn, i)?)
+        {
+            out.insert(i.clone());
+        }
+    }
+    Ok(out)
 }
 
 /// Durable `inventory.takeItem`.
@@ -110,22 +134,8 @@ pub(crate) fn apply_take_item(
             now,
         )?,
         Some(bag) => {
-            // The instances the metadata match admits, read up front.
-            let mut matching = BTreeSet::new();
-            if let Some(pattern) = &input.metadata {
-                for st in bag
-                    .contents
-                    .stacks()
-                    .iter()
-                    .filter(|st| st.item == input.item)
-                {
-                    if let Some(i) = &st.instance
-                        && matches(pattern, &instances::metadata(&tx, i)?)
-                    {
-                        matching.insert(i.clone());
-                    }
-                }
-            }
+            let pattern = input.metadata.as_ref();
+            let matching = matching(&tx, &bag.contents, &input.item, pattern)?;
             let planned = input.plan(&bag.contents, |st| {
                 input.metadata.is_none()
                     || st.instance.as_ref().is_some_and(|i| matching.contains(i))

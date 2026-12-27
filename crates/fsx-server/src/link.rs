@@ -814,6 +814,8 @@ where
 mod admit;
 #[path = "changes.rs"]
 mod changes;
+#[path = "link_decided.rs"]
+pub mod decided;
 #[path = "link_frames.rs"]
 mod frames;
 #[path = "link_rate.rs"]

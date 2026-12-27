@@ -295,7 +295,7 @@ pub fn plan_pair(
 
 /// JSON text of an optional token in a canonical intent: the token in
 /// quotes or `null`. Tokens and keys need no escaping.
-fn opt(v: Option<&str>) -> String {
+pub(crate) fn opt(v: Option<&str>) -> String {
     v.map_or_else(|| "null".to_owned(), |s| format!("\"{s}\""))
 }
 
@@ -693,20 +693,24 @@ pub fn plan_close(
     })
 }
 
-/// A resource's money budget (`[resources.<name>.budgets]`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A resource's money budget (`[resources.<name>.budgets]`). A part that is
+/// not set has no limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Budget {
-    pub per_hour: Amount,
-    pub per_call: Amount,
+    pub per_hour: Option<Amount>,
+    pub per_call: Option<Amount>,
 }
 
 impl Budget {
     /// `amount` on top of `spent` within the last hour.
     pub fn allows(&self, spent: u64, amount: Amount) -> Result<(), ReceiptReason> {
-        let within_hour = spent
-            .checked_add(amount.get())
-            .is_some_and(|t| t <= self.per_hour.get());
-        if amount.get() > self.per_call.get() || !within_hour {
+        let within_hour = self.per_hour.is_none_or(|most| {
+            spent
+                .checked_add(amount.get())
+                .is_some_and(|t| t <= most.get())
+        });
+        let within_call = self.per_call.is_none_or(|most| amount <= most);
+        if !within_call || !within_hour {
             return Err(ReceiptReason::BudgetExceeded);
         }
         Ok(())

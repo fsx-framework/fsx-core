@@ -156,7 +156,8 @@ fn group_catalog() -> serde_json::Value {
                 &key(MAX_GROUP_ID),
                 &wide(MAX_LABEL_CHARS),
                 &key(MAX_TYPE),
-                255,
+                // null, wider than any grade.
+                None,
                 true,
                 Some(255),
             );
@@ -462,6 +463,9 @@ fn recent() -> Response {
     let extensions = [
         // A grant of a unique item: its instances and their metadata.
         json!({"instanceIds": instances, "metadata": widest_metadata()}),
+        // A resource-level grant of a unique item into a vehicle's part.
+        json!({"instanceIds": instances, "metadata": widest_metadata(),
+               "container": {"kind": "vehicle", "id": key(MAX_TOKEN), "part": "glovebox"}}),
         // A unique stack moved, taken or used, with a take's reason.
         json!({"instanceId": minted(), "metadata": widest_metadata(),
                "reason": key(fsx_domain::items::MAX_REASON)}),
@@ -495,7 +499,7 @@ fn recent() -> Response {
                 .map(|v| v.to_string().len())
                 .unwrap_or(0)
         })
-        .expect("five extensions")
+        .expect("six extensions")
 }
 
 fn recent_with(extension: serde_json::Value) -> Response {
@@ -611,7 +615,7 @@ fn groups() -> Response {
             label: label(),
             grade_label: label(),
             kind: kind(n),
-            manager_min_grade: Grade::new(0).expect("a grade"),
+            manager_min_grade: Grade::new(0).ok(),
             default_duty: true,
         })
         .collect();

@@ -528,9 +528,10 @@
     const ref = c.container;
     if (!isObject(ref)) throw new WireError('container');
     if (ref.kind === 'stash') {
-      fields(ref, ['kind', 'id', 'characterId'], ['kind', 'id']);
+      fields(ref, ['kind', 'id', 'characterId', 'resource'], ['kind', 'id']);
       if (!isStashId(ref.id)) throw new WireError('container.id');
       if (Object.hasOwn(ref, 'characterId') && !isToken(ref.characterId)) throw new WireError('container.characterId');
+      if (Object.hasOwn(ref, 'resource') && !isToken(ref.resource)) throw new WireError('container.resource');
     } else if (ref.kind === 'drop') {
       fields(ref, ['kind', 'id'], ['kind', 'id']);
       if (!isDropId(ref.id)) throw new WireError('container.id');
@@ -616,11 +617,25 @@
     return obj;
   }
 
+  /** What the adapter needs to answer simple changes itself. */
+  function validateQuick(q) {
+    if (!isObject(q)) throw new WireError('adapter.quick');
+    fields(q, ['perSecond', 'burst', 'resource', 'floors', 'defaultKind', 'currency'], ['perSecond', 'burst', 'resource']);
+    if (!isObject(q.resource)) throw new WireError('adapter.quick.resource');
+    fields(q.resource, ['perSecond', 'burst'], ['perSecond', 'burst']);
+    if (![q, q.resource].every((r) => isInt(r.perSecond) && isInt(r.burst))) throw new WireError('adapter.quick');
+    if (!Object.hasOwn(q, 'floors')) return;
+    if (!isObject(q.floors) || !Object.entries(q.floors).every(([k, v]) => isKind(k) && isSignedMinor(v))) throw new WireError('adapter.quick.floors');
+    if (!Object.hasOwn(q.floors, q.defaultKind)) throw new WireError('adapter.quick.defaultKind');
+    if (typeof q.currency !== 'string' || !/^[A-Z0-9_]{1,16}$/.test(q.currency)) throw new WireError('adapter.quick.currency');
+  }
+
   /** The welcome's `adapter` settings. */
   function validateSettings(obj) {
     if (!isObject(obj)) throw new WireError('adapter');
     const keys = ['clientFields', 'acePrincipals', 'banCheck', 'banCheckFailOpen', 'moderationCheck'];
-    fields(obj, keys, keys);
+    fields(obj, [...keys, 'quick'], keys);
+    if (Object.hasOwn(obj, 'quick')) validateQuick(obj.quick);
     const list = obj.clientFields;
     if (!Array.isArray(list) || list.length > CLIENT_FIELDS.length
       || list.some((f, i) => !CLIENT_FIELDS.includes(f) || list.indexOf(f) !== i)) {

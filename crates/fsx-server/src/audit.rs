@@ -45,6 +45,8 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("inventory.takeItem", "items"),
     ("inventory.setBagLimit", "items"),
     ("stash.*", "items"),
+    ("inventory.grantTo", "items"),
+    ("inventory.takeFrom", "items"),
 ];
 
 /// Scalars kept per summarized object.

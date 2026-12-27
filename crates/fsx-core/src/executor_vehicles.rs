@@ -14,6 +14,7 @@ use crate::outcome::Fault;
 use crate::storage::{Actor, Scope, Storage, VehicleChange};
 use crate::vehicles::{VehicleEvent, VehicleLookup, VehicleQuery};
 use fsx_domain::vehicles::RegisterVehicle;
+use fsx_domain::vehicles_ext::{RegisterAny, RegisterBudget};
 use fsx_types::{OperationId, ResourceName};
 
 /// Vehicle work for the executor.
@@ -23,13 +24,20 @@ pub enum VehicleCommand {
     List { at: At, cursor: Option<String> },
     /// One vehicle by ID or plate: a resource-level read.
     Get { by: VehicleLookup },
-    /// `vehicle.register`, with the resource's hourly budget for the model.
+    /// `vehicle.register`, with the resource's hourly budget.
     Register {
         at: At,
         resource: ResourceName,
         operation: OperationId,
         input: RegisterVehicle,
-        budget: u32,
+        budget: RegisterBudget,
+    },
+    /// `vehicle.registerAny`, resource-level.
+    RegisterAny {
+        resource: ResourceName,
+        operation: OperationId,
+        input: RegisterAny,
+        budget: RegisterBudget,
     },
     /// `setStored`, `setProps`, `transfer` or `setKeys`. `store_any` is the
     /// resource's `vehicle.store_any` grant.
@@ -42,7 +50,8 @@ pub enum VehicleCommand {
     },
     /// A resource-level change without an actor:
     /// `vehicle.setStored` under `vehicle.store_any`, `vehicle.setPlate`
-    /// and `vehicle.deregister`.
+    /// and `vehicle.deregister`; and `vehicle.setProps` under
+    /// `vehicle.update_any` and `vehicle.transferAny`.
     ChangeAny {
         resource: ResourceName,
         operation: OperationId,
@@ -61,6 +70,7 @@ impl VehicleCommand {
         matches!(
             self,
             VehicleCommand::Register { .. }
+                | VehicleCommand::RegisterAny { .. }
                 | VehicleCommand::Change { .. }
                 | VehicleCommand::ChangeAny { .. }
         )
@@ -72,6 +82,7 @@ impl VehicleCommand {
             VehicleCommand::List { .. } => "vehicle.list",
             VehicleCommand::Get { .. } => "vehicle.get",
             VehicleCommand::Register { .. } => "vehicle.register",
+            VehicleCommand::RegisterAny { .. } => "vehicle.registerAny",
             VehicleCommand::Change { .. } => "vehicle.change",
             VehicleCommand::ChangeAny { .. } => "vehicle.changeAny",
             VehicleCommand::ListBy { .. } => "vehicles.list",
@@ -125,6 +136,19 @@ impl<S: Storage> Worker<S> {
                 let (a, events) = self
                     .storage
                     .register_vehicle(&scope, &self.era, &input, budget, now)?;
+                self.publish_vehicles(events);
+                Ok(answer(a))
+            }
+            VehicleCommand::RegisterAny {
+                resource,
+                operation,
+                input,
+                budget,
+            } => {
+                let scope = super::session_checks::resource_scope(resource, operation);
+                let (a, events) = self
+                    .storage
+                    .register_vehicle_any(&scope, &self.era, &input, budget, now)?;
                 self.publish_vehicles(events);
                 Ok(answer(a))
             }

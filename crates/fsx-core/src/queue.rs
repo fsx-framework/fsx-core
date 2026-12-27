@@ -132,7 +132,7 @@ impl Queue {
         let queued = Queued { job, since, writes };
         match lane {
             Lane::Control => {
-                if self.control.len() >= self.capacity {
+                if self.control.len() >= self.capacity && !queued.job.command.is_settled() {
                     return Some(queued.job);
                 }
                 self.control.push_back(queued);

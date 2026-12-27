@@ -55,7 +55,8 @@ end
 --- answer: a plain value or `{ value, err }`.
 local PLAIN = {
     fsxAccount = true, fsxAccountRef = true, fsxAccountSlots = true, fsxAccountSlotsOwn = true,
-    fsxActor = true, fsxSource = true, fsxStatus = true, fsxOff = true,
+    fsxActor = true, fsxSource = true, fsxStatus = true, fsxOff = true, fsxQuick = true,
+    fsxInventoryNow = true, fsxOperationBlock = true, fsxQuickFlat = true, fsxQuickNow = true,
 }
 local PAIR = {
     fsxPlayer = true, fsxFind = true, fsxPlayers = true, fsxPlayersNear = true, fsxOperationNew = true,
@@ -88,6 +89,38 @@ local core = setmetatable({}, { __index = function(self, name)
     return call
 end })
 
+--- Set below: drops the player fields kept from earlier reads.
+local forget = function() end
+
+--- What makes calls cheap: the handles known to be current as
+--- `{ generation, characterId? }` by session, the first part of this script's
+--- operation IDs with the key that stands for this script beside it, how many
+--- it made and the newest one, and the core's currency once a receipt named it.
+local live, block, key, made, newest, currency = {}, nil, nil, 0, nil, nil
+--- Quick calls are off in the core's settings.
+local quickOff = false
+
+--- The handles of one session, or of all, are no longer current. A new link
+--- to the core may also have other settings and another era.
+local function ended(session)
+    if session then
+        live[session] = nil
+    else
+        live, block, key, newest, currency, quickOff = {}, nil, nil, nil, nil, false
+    end
+end
+AddEventHandler('fsx_core:ended', ended)
+
+--- The handle was current a moment ago. Returns what is known of it.
+local function current(handle)
+    local known = live[handle.sessionId]
+    if not known or known.generation ~= handle.generation then
+        known = { generation = handle.generation }
+        live[handle.sessionId] = known
+    end
+    return known
+end
+
 --- Calls waiting for their answer -> what settles them. fsx_core takes the
 --- answers with it when it stops.
 local open = {}
@@ -97,6 +130,8 @@ AddEventHandler('onResourceStop', function(name)
         stopped = true
     elseif name == 'fsx_core' then
         up, starts = false, starts + 1
+        forget()
+        ended()
         local waiting = open
         open = {}
         for call, settle in pairs(waiting) do
@@ -225,6 +260,91 @@ local function async(invoke, callback)
     return result[1], result[2]
 end
 
+--- The fields a quick call sends as plain arguments, in order.
+local MONEY, ITEMS = { 'kind', 'amount', 'reason' }, { 'itemId', 'quantity', 'reason' }
+local FLAT = {
+    ['money.pay'] = MONEY, ['money.charge'] = MONEY, ['money.move'] = { 'from', 'to', 'amount' },
+    ['inventory.grant'] = ITEMS, ['inventory.takeItem'] = ITEMS,
+    ['data.set'] = { 'key', 'value', 'expectedVersion' },
+}
+--- The methods fsxQuickNow answers.
+local NOW = { ['money.pay'] = true, ['money.charge'] = true, ['data.set'] = true }
+
+--- What the answer to a quick call leaves out: `answer` is a whole receipt
+--- as JSON, or the new version, or true.
+local function receiptOf(method, input, operationId, known, answer)
+    if type(answer) == 'string' and answer:byte() == 123 then -- "{"
+        local receipt = json.decode(answer)
+        known.characterId = receipt.result.characterId or known.characterId
+        currency = receipt.result.currency or currency
+        return receipt
+    end
+    local result
+    if method == 'data.set' then
+        result = { version = answer }
+    elseif method == 'inventory.grant' then
+        result = { characterId = known.characterId, itemId = input.itemId, quantity = input.quantity, version = answer }
+    elseif method == 'money.move' then
+        result = { from = input.from, to = input.to, amount = input.amount, currency = currency }
+    else
+        result = { characterId = known.characterId, kind = input.kind, amount = input.amount, currency = currency }
+    end
+    return { operationId = operationId, status = 'committed', result = result }
+end
+
+--- Whether `input` is no more than its plain `fields`, and the character is
+--- the actor's own.
+local function plain(input, fields, known)
+    if input[fields[1]] == nil or input[fields[2]] == nil or input[fields[3]] == nil then
+        return false
+    end
+    for field, value in pairs(input) do
+        if field ~= fields[1] and field ~= fields[2] and field ~= fields[3]
+            and not (field == 'characterId' and value == known.characterId) then
+            return false
+        end
+    end
+    return true
+end
+
+--- A durable call answered at once: its receipt, nil when the core has to
+--- answer, or false while quick calls are off.
+local function quick(method, actor, input, operationId)
+    if type(actor) ~= 'table' or type(actor.sessionId) ~= 'string' or type(input) ~= 'table' then
+        return nil
+    end
+    local fields, known, answer = FLAT[method], live[actor.sessionId], nil
+    if known and known.generation == actor.generation and plain(input, fields, known) then
+        local a, b, c = input[fields[1]], input[fields[2]], input[fields[3]]
+        local whole = currency == nil or known.characterId == nil
+        answer = 0
+        if key and operationId == newest and NOW[method] and not whole then
+            answer = core:fsxQuickNow(key, method, actor.sessionId, made, a, b, c)
+        end
+        if answer == 0 then -- nothing ready there yet
+            answer = core:fsxQuickFlat(method, not whole, actor.sessionId, actor.generation, operationId, a, b, c)
+        end
+    else
+        answer = core:fsxQuick(method, actor, input, operationId)
+        known = answer and current(actor)
+    end
+    return answer and receiptOf(method, input, operationId, known, answer) or answer
+end
+
+--- A durable call that fsx_core may answer at once (`[adapter] quick_calls`).
+--- It answers only what the core is certain to accept; any other call, and
+--- every one with a callback, goes to the core and waits.
+local function durable(method, name, actor, input, operationId, callback)
+    if callback == nil and up and not quickOff and coroutine.isyieldable() then
+        local receipt = quick(method, actor, input, operationId)
+        if receipt then
+            return receipt, nil
+        end
+        quickOff = receipt == false
+    end
+    return async(function(cb) return core[name](core, actor, input, operationId, cb) end, callback)
+end
+
 --- A selecting-account handle for a player, or nil. Local. Needs
 --- character.select: nil for any other resource.
 function FSX.account(source)
@@ -250,7 +370,75 @@ end
 
 --- A ready character handle for a player, or nil. Local.
 function FSX.actor(source)
-    return core:fsxActor(source)
+    local actor = core:fsxActor(source)
+    if actor then
+        current(actor)
+    end
+    return actor
+end
+
+--- What FSX.player answered, by source and by session. fsx_core changes
+--- the ConVar `fsx_view_<source % 256>` when a field read since then is no
+--- longer current; until then the same read needs no call.
+local VIEWS, DEFAULT_VIEW = 256, ''
+local MAX_KEPT = 4096
+local bySource, bySession, keptCount = {}, {}, 0
+
+local function keptOf(who)
+    if type(who) == 'table' then
+        local kept = bySession[who.sessionId]
+        return kept and kept.generation == who.generation and kept or nil
+    end
+    return bySource[who]
+end
+
+local function copyOf(value)
+    if type(value) ~= 'table' then
+        return value
+    end
+    local out = {}
+    for k, v in pairs(value) do
+        out[k] = copyOf(v)
+    end
+    return out
+end
+
+local function forgetViews()
+    bySource, bySession, keptCount = {}, {}, 0
+end
+forget = forgetViews
+
+--- What is kept for `who`, new when the view changed since; nil without the
+--- ConVar.
+local function keeping(who, source)
+    local convar = 'fsx_view_' .. source % VIEWS
+    local version = GetConvarInt(convar, 0)
+    if version == 0 then
+        return nil
+    end
+    local kept = keptOf(who)
+    if not kept or kept.version ~= version or kept.convar ~= convar then
+        if not kept then
+            if keptCount >= MAX_KEPT then
+                forgetViews()
+            end
+            keptCount = keptCount + 1
+        end
+        kept = { convar = convar, version = version, fields = {}, bag = nil }
+        if type(who) == 'table' then
+            kept.generation = who.generation
+            bySession[who.sessionId] = kept
+        else
+            bySource[who] = kept
+        end
+    end
+    return kept
+end
+
+--- What is kept for `who` and still current, or nil.
+local function currentOf(who)
+    local kept = keptOf(who)
+    return kept and up and GetConvarInt(kept.convar, 0) == kept.version and kept or nil
 end
 
 --- A copied field, or the default view, of a ready player. Local. Each
@@ -260,7 +448,18 @@ end
 --- `{ [kind] = 'minor' }`, signed decimal strings, with
 --- `[economy.accounts]` configured.
 function FSX.player(actorOrSource, field)
+    local kept = currentOf(actorOrSource)
+    if kept then
+        local value = kept.fields[field or DEFAULT_VIEW]
+        if value ~= nil then
+            return copyOf(value), nil
+        end
+    end
     local result = core:fsxPlayer(actorOrSource, field)
+    kept = result[3] ~= nil and keeping(actorOrSource, result[3])
+    if kept then
+        kept.fields[field or DEFAULT_VIEW] = copyOf(result[1])
+    end
     return result[1], result[2]
 end
 
@@ -416,7 +615,25 @@ end
 --- STALE_SESSION for a handle that is no longer current. Pass nil for a
 --- resource-level write (FSX.data.setShared, FSX.groups.assignAny...).
 function FSX.operation.new(actorOrAccount)
+    local handle = type(actorOrAccount) == 'table' and actorOrAccount or nil
+    if block and up and (actorOrAccount == nil
+        or handle and live[handle.sessionId or ''] and live[handle.sessionId].generation == handle.generation) then
+        made = made + 1
+        newest = ('%s%012x'):format(block, made)
+        return newest, nil
+    end
     local result = core:fsxOperationNew(actorOrAccount)
+    if result[1] then
+        if handle then
+            current(handle)
+        end
+        if not block then
+            local mine = core:fsxOperationBlock()
+            if mine then
+                block, key, made = mine[1], mine[2], 0
+            end
+        end
+    end
     return result[1], result[2]
 end
 
@@ -495,8 +712,9 @@ end
 --- Local: every configured group and type: `{ configDigest, types = { [type]
 --- = { maxMemberships, primary } }, groups = { [groupId] = { label, type,
 --- managerMinGrade, defaultDuty, account, accountMinGrade?, grades = { {
---- grade, label, salary, offDutyPay } } } } }`. Needs groups.read. Cached by
---- the adapter when this resource registered.
+--- grade, label, salary, offDutyPay } } } } }`; managerMinGrade is nil for a
+--- group no grade manages. Needs groups.read. Cached by the adapter when
+--- this resource registered.
 function FSX.groups.catalog()
     local result = core:fsxGroupsCatalog()
     return result[1], result[2]
@@ -542,20 +760,20 @@ end
 --- Durable: input { from, to, amount }, two account kinds of the actor
 --- (deposit and withdraw). Check in-person rules for a cash kind first.
 function FSX.money.move(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxMoneyMove(actor, input, operationId, cb) end, callback)
+    return durable('money.move', 'fsxMoneyMove', actor, input, operationId, callback)
 end
 
 --- Durable: input { characterId?, kind, amount, reason }: credits from
---- issuance under this resource's budget, the actor by default. FORBIDDEN
---- without `[resources.<name>.budgets]`; declined BUDGET_EXCEEDED beyond it.
+--- issuance, the actor by default. Declined BUDGET_EXCEEDED beyond the
+--- limits of `[resources.<name>.budgets]`, if there are any.
 function FSX.money.pay(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxMoneyPay(actor, input, operationId, cb) end, callback)
+    return durable('money.pay', 'fsxMoneyPay', actor, input, operationId, callback)
 end
 
 --- Durable: input { characterId?, kind, amount, reason, toGroup? }: debits,
 --- credited to a group account or the sink. Declined INSUFFICIENT_FUNDS.
 function FSX.money.charge(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxMoneyCharge(actor, input, operationId, cb) end, callback)
+    return durable('money.charge', 'fsxMoneyCharge', actor, input, operationId, callback)
 end
 
 --- One page of the actor's ledger entries, newest first, of one `kind` or
@@ -583,6 +801,30 @@ end
 --- with FSX.operation.new(nil).
 function FSX.money.setPayroll(input, operationId, callback)
     return async(function(cb) return core:fsxMoneySetPayroll(input, operationId, cb) end, callback)
+end
+
+--- Durable, resource-level: input { characterId | groupId,
+--- kind?, amount, reason }: credits a character, online or not, or a group
+--- account from issuance, under the same budget as FSX.money.pay. `kind` is
+--- the default kind when absent; a group holds only that kind. Needs
+--- money.pay_any; mint the ID with FSX.operation.new(nil). Async.
+function FSX.money.payAny(input, operationId, callback)
+    return async(function(cb) return core:fsxMoneyPayAny(input, operationId, cb) end, callback)
+end
+
+--- Durable, resource-level: input { characterId | groupId, kind?, amount,
+--- reason, toGroup? }: debits a character, online or not, or a group
+--- account, credited to `toGroup` or the sink. Declined INSUFFICIENT_FUNDS.
+--- Needs money.charge_any. Async.
+function FSX.money.chargeAny(input, operationId, callback)
+    return async(function(cb) return core:fsxMoneyChargeAny(input, operationId, cb) end, callback)
+end
+
+--- Resource-level: input { characterId | groupId }: `{ characterId |
+--- groupId, accounts = { [kind] = amount }, defaultAccount, currency }`,
+--- amounts decimal strings. Needs money.read_any. Async.
+function FSX.money.balanceAny(input, callback)
+    return async(function(cb) return core:fsxMoneyBalanceAny(input, cb) end, callback)
 end
 
 --- Durable: input { toCharacterId, amount, reason, fromGroup? }. The result
@@ -693,10 +935,45 @@ function FSX.inventory.use(actor, input, operationId, callback)
     return async(function(cb) return core:fsxInventoryUse(actor, input, operationId, cb) end, callback)
 end
 
+--- A question about the actor's bag that fsx_core can answer at once, or
+--- nil: then it is asked the normal way.
+local function inBag(question, actor, itemId, quantity, callback)
+    if callback ~= nil or not coroutine.isyieldable() then
+        return nil
+    end
+    return core:fsxInventoryNow(actor, question, itemId, quantity)
+end
+
+--- Units of `itemId` in the actor's bag, kept until the view changes, or nil
+--- as `inBag`.
+local function counted(actor, itemId, callback)
+    if callback ~= nil or type(actor) ~= 'table' or type(itemId) ~= 'string' or not coroutine.isyieldable() then
+        return nil
+    end
+    local kept = currentOf(actor)
+    if not (kept and kept.bag) then
+        local answer = core:fsxInventoryNow(actor, 'bag', itemId)
+        kept = answer and keeping(actor, answer[1])
+        if not kept then
+            return nil
+        end
+        kept.bag = json.decode(answer[2])
+    end
+    if kept.bag[itemId] == nil then
+        -- None, or no name of an item: fsx_core tells them apart, once.
+        kept.bag[itemId] = core:fsxInventoryNow(actor, 'count', itemId)
+    end
+    return kept.bag[itemId]
+end
+
 --- Units of `itemId` in the actor's bag across every slot. Needs
 --- inventory.read; reads the adapter's tracked bag when it is current.
 --- Async.
 function FSX.inventory.count(actor, itemId, callback)
+    local now = counted(actor, itemId, callback)
+    if now ~= nil then
+        return now, nil
+    end
     return async(function(cb) return core:fsxInventoryCount(actor, itemId, cb) end, callback)
 end
 
@@ -713,6 +990,10 @@ end
 --- `itemId`, across slots. Needs inventory.read. Async.
 function FSX.inventory.has(actor, itemId, quantity, callback)
     quantity, callback = quantityAndCallback(quantity, callback)
+    local units = math.type(quantity or 1) == 'integer' and (quantity or 1) > 0 and counted(actor, itemId, callback)
+    if units then
+        return units >= (quantity or 1), nil
+    end
     return async(function(cb) return core:fsxInventoryHas(actor, itemId, quantity, cb) end, callback)
 end
 
@@ -721,6 +1002,10 @@ end
 --- only: the core decides at the write. Needs inventory.read. Async.
 function FSX.inventory.canCarry(actor, itemId, quantity, callback)
     quantity, callback = quantityAndCallback(quantity, callback)
+    local now = inBag('canCarry', actor, itemId, quantity, callback)
+    if now ~= nil then
+        return now, nil
+    end
     return async(function(cb) return core:fsxInventoryCanCarry(actor, itemId, quantity, cb) end, callback)
 end
 
@@ -739,7 +1024,7 @@ end
 --- not fit). metadata is for unique items only. A unique result also has
 --- instanceIds and metadata.
 function FSX.inventory.grant(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxInventoryGrant(actor, input, operationId, cb) end, callback)
+    return durable('inventory.grant', 'fsxInventoryGrant', actor, input, operationId, callback)
 end
 
 --- Durable: remove items from a bag slot: input { characterId?, slot,
@@ -754,7 +1039,33 @@ end
 --- OUT_OF_STOCK, RECIPIENT_UNAVAILABLE or LIMIT_EXCEEDED (more than 16
 --- instances). Needs inventory.take.
 function FSX.inventory.takeItem(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxInventoryTakeItem(actor, input, operationId, cb) end, callback)
+    return durable('inventory.takeItem', 'fsxInventoryTakeItem', actor, input, operationId, callback)
+end
+
+--- Durable, resource-level: input { container, itemId,
+--- quantity, metadata?, reason }: items into `container`, a stash this
+--- resource defined `{ kind = 'stash', id }` or a vehicle's
+--- `{ kind = 'vehicle', id, part = 'trunk' | 'glovebox' }` (which also needs
+--- vehicle.read), under the `grant_items_per_hour` budget of
+--- FSX.inventory.grant. Declined BUDGET_EXCEEDED or NO_CAPACITY. Needs
+--- inventory.grant_container; mint the ID with FSX.operation.new(nil). Async.
+function FSX.inventory.grantTo(input, operationId, callback)
+    return async(function(cb) return core:fsxInventoryGrantTo(input, operationId, cb) end, callback)
+end
+
+--- Durable, resource-level: input { container, itemId, quantity, slot?,
+--- metadata?, reason }: items out of such a container, across its slots in
+--- slot order or from `slot` only; metadata as for FSX.inventory.takeItem.
+--- Declined OUT_OF_STOCK or LIMIT_EXCEEDED. Needs inventory.take_container.
+--- Async.
+function FSX.inventory.takeFrom(input, operationId, callback)
+    return async(function(cb) return core:fsxInventoryTakeFrom(input, operationId, cb) end, callback)
+end
+
+--- Resource-level: one page of such a container, as FSX.inventory.list
+--- answers it. Needs inventory.read_container. Async.
+function FSX.inventory.listContainer(container, cursor, callback)
+    return async(function(cb) return core:fsxInventoryListContainer(container, cursor, cb) end, callback)
 end
 
 --- Durable: a bag's limits: input { characterId?, slotLimit, massLimitG }.
@@ -785,7 +1096,7 @@ end
 
 --- Durable compare-and-set in this resource's namespace. value=nil deletes.
 function FSX.data.set(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxDataSet(actor, input, operationId, cb) end, callback)
+    return durable('data.set', 'fsxDataSet', actor, input, operationId, callback)
 end
 
 --- Resource-level: input { keys (1-32), namespace?, cursor? } from a world
@@ -939,7 +1250,7 @@ end
 
 --- Durable: a new vehicle: input { characterId? | groupId, minGrade?,
 --- model, props?, class?, stored? } under this resource's
---- `vehicles_per_hour` budget for the model. The result has vehicleId,
+--- `vehicles_per_hour` budget for the model or `*`. The result has vehicleId,
 --- plate, vin, model, owner, ownerKind, class, stored and version.
 function FSX.vehicles.register(actor, input, operationId, callback)
     return async(function(cb) return core:fsxVehiclesRegister(actor, input, operationId, cb) end, callback)
@@ -955,7 +1266,8 @@ function FSX.vehicles.setStored(actor, input, operationId, callback)
 end
 
 --- Durable: input { vehicleId, props, expectedVersion }; props is an object
---- of at most 4 KiB of JSON.
+--- of at most 4 KiB of JSON. With a nil actor it is resource-level (needs
+--- vehicle.update_any too; mint the ID with FSX.operation.new(nil)).
 function FSX.vehicles.setProps(actor, input, operationId, callback)
     return async(function(cb) return core:fsxVehiclesSetProps(actor, input, operationId, cb) end, callback)
 end
@@ -976,6 +1288,23 @@ end
 --- Needs vehicle.plate; mint the ID with FSX.operation.new(nil).
 function FSX.vehicles.setPlate(input, operationId, callback)
     return async(function(cb) return core:fsxVehiclesSetPlate(input, operationId, cb) end, callback)
+end
+
+--- Durable, resource-level: input { characterId | groupId,
+--- minGrade?, model, plate?, props?, class?, stored? }: a new vehicle for
+--- any character or group, with the plate wanted (declined SLOT_TAKEN when
+--- another vehicle has it) or one from the pattern. Needs
+--- vehicle.register_any and a `vehicles_per_hour` entry for the model or
+--- `*`. The result is as for FSX.vehicles.register. Async.
+function FSX.vehicles.registerAny(input, operationId, callback)
+    return async(function(cb) return core:fsxVehiclesRegisterAny(input, operationId, cb) end, callback)
+end
+
+--- Durable, resource-level: input { vehicleId, toCharacterId | toGroupId,
+--- minGrade?, expectedVersion, reason }: any vehicle, whoever owns it.
+--- Clears the keys. Needs vehicle.transfer_any. Async.
+function FSX.vehicles.transferAny(input, operationId, callback)
+    return async(function(cb) return core:fsxVehiclesTransferAny(input, operationId, cb) end, callback)
 end
 
 --- Durable, resource-level: input { vehicleId, expectedVersion }. Needs

@@ -129,6 +129,15 @@ pub const METHODS: &[Method] = &[
     // Invoices a resource issues and cancels itself.
     method("invoice.createAny", "invoice.send_any", true),
     method("invoice.cancelAny", "invoice.send_any", true),
+    // Pay, charge and balance of any character or group.
+    method("money.payAny", "money.pay_any", true),
+    method("money.chargeAny", "money.charge_any", true),
+    method("money.balanceAny", "money.read_any", false),
+    method("vehicle.registerAny", "vehicle.register_any", true),
+    method("vehicle.transferAny", "vehicle.transfer_any", true),
+    method("inventory.grantTo", "inventory.grant_container", true),
+    method("inventory.takeFrom", "inventory.take_container", true),
+    method("inventory.listContainer", "inventory.read_container", false),
 ];
 
 /// Resource-level calls without an actor: their `call` frame carries no
@@ -163,6 +172,14 @@ pub const RESOURCE_METHODS: &[&str] = &[
     "vehicles.listOut",
     "invoice.createAny",
     "invoice.cancelAny",
+    "money.payAny",
+    "money.chargeAny",
+    "money.balanceAny",
+    "vehicle.transferAny",
+    "inventory.grantTo",
+    "inventory.takeFrom",
+    "inventory.listContainer",
+    "vehicle.registerAny",
 ];
 
 /// Receipt lookups take either shape: with a session for its actor's
@@ -170,6 +187,7 @@ pub const RESOURCE_METHODS: &[&str] = &[
 /// A licence change takes either shape too: with a session, the actor's;
 /// without one, the resource's (which needs `licenses.manage`).
 /// `vehicle.setStored` without a session is the `vehicle.store_any`
+/// resource's, `vehicle.setProps` without one the `vehicle.update_any`
 /// resource's.
 pub const EITHER_METHODS: &[&str] = &[
     "operation.get",
@@ -178,6 +196,7 @@ pub const EITHER_METHODS: &[&str] = &[
     "licenses.suspend",
     "licenses.revoke",
     "vehicle.setStored",
+    "vehicle.setProps",
 ];
 
 /// The ordered read of one field: it needs that field's read grant.

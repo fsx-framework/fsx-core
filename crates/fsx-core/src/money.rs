@@ -19,6 +19,7 @@ use fsx_domain::money::{
     CreateInvoice, CreateResourceInvoice, GroupMove, InvoiceFrom, InvoiceId, InvoiceStatus,
     MoveMoney, PayMoney,
 };
+use fsx_domain::money_any::{ChargeAny, MoneyHolder, PayAny};
 use fsx_types::CharacterId;
 use serde_json::{Value, json};
 
@@ -30,7 +31,7 @@ pub const PAGE: u32 = 16;
 pub enum MoneyCall {
     Move(MoveMoney),
     /// `money.pay` under the calling resource's budget, which the server
-    /// supplies from its configuration; `None` (no budget) is `FORBIDDEN`.
+    /// supplies from its configuration; `None` until it does.
     Pay(PayMoney, Option<Budget>),
     Charge(ChargeMoney),
     GroupMove(GroupMove),
@@ -45,6 +46,34 @@ pub enum MoneyCall {
     /// calling resource's own scope.
     CreateAny(CreateResourceInvoice),
     CancelAny(CancelResourceInvoice),
+    /// Resource-level: `money.payAny` under the calling
+    /// resource's budget, as [`MoneyCall::Pay`], and `money.chargeAny`.
+    PayAny(PayAny, Option<Budget>),
+    ChargeAny(ChargeAny),
+}
+
+/// `money.balanceAny`: a holder's balance in every configured kind, by
+/// kind; a group's in the default kind alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HolderBalances {
+    pub holder: MoneyHolder,
+    pub balances: Vec<(AccountKind, i64)>,
+    pub default: AccountKind,
+    pub currency: Currency,
+}
+
+impl HolderBalances {
+    /// `characterId` or `groupId`, `accounts` as the projected field,
+    /// `defaultAccount` and `currency`.
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({
+            "accounts": crate::projection::accounts(&self.balances),
+            "defaultAccount": self.default.as_str(),
+            "currency": self.currency.as_str(),
+        });
+        v[self.holder.field()] = self.holder.id().into();
+        v
+    }
 }
 
 /// What storage answers for a durable money call: the receipt or refusal,

@@ -27,6 +27,7 @@ use crate::identity::{
 use crate::tx::Transaction;
 use fsx_core::outcome::{Answer, Fault, Refusal, Status};
 use fsx_core::storage::{Actor, Scope};
+use fsx_domain::inventory::ItemSpec;
 use fsx_domain::items::{
     GRANT_VERSION, GrantItems, MAX_UNIQUE_GRANT, METADATA_VERSION, Metadata, SetMetadata,
     TAKE_VERSION, TakeItems,
@@ -119,6 +120,18 @@ pub(crate) fn spent(
     u64::try_from(n).map_err(|_| Fault::Integrity("a negative grant spend".into()))
 }
 
+/// What is left of `resource`'s hourly `budget` for granting `item`.
+pub(crate) fn left(
+    conn: &Connection,
+    resource: &fsx_types::ResourceName,
+    item: &fsx_domain::inventory::ItemId,
+    budget: u32,
+    now: i64,
+) -> Result<u32, Fault> {
+    let used = spent(conn, resource.as_str(), "grant_items", item.as_str(), now)?;
+    Ok(budget.saturating_sub(u32::try_from(used).unwrap_or(u32::MAX)))
+}
+
 /// Record what a committed grant or registration spent.
 pub(crate) fn spend(
     tx: &Transaction<'_>,
@@ -156,12 +169,32 @@ fn entry<'a>(
     }
 }
 
-fn disabled() -> Refusal {
+pub(super) fn disabled() -> Refusal {
     Refusal::new(ErrorCode::Unsupported, "inventory is not enabled")
 }
 
-fn unknown_item() -> Refusal {
+pub(super) fn unknown_item() -> Refusal {
     Refusal::new(ErrorCode::InvalidArgument, "unknown item")
+}
+
+/// The spec of a grant's item, or why the grant is refused before it is
+/// decided: an unknown item, metadata on a fungible one, or more than
+/// [`MAX_UNIQUE_GRANT`] units of a unique one.
+pub(super) fn grantable(
+    conn: &Connection,
+    input: &GrantItems,
+) -> Result<Result<ItemSpec, Refusal>, Fault> {
+    let refused = |message| Ok(Err(Refusal::new(ErrorCode::InvalidArgument, message)));
+    let Some(spec) = item_spec(conn, &input.item)? else {
+        return Ok(Err(unknown_item()));
+    };
+    if !spec.is_unique() && input.metadata.is_some() {
+        return refused("metadata is for unique items only");
+    }
+    if spec.is_unique() && input.quantity.get() > MAX_UNIQUE_GRANT {
+        return refused("a grant of a unique item is at most 16 units");
+    }
+    Ok(Ok(spec))
 }
 
 /// The target's bag, or `None` when the target is not an active character.
@@ -192,22 +225,11 @@ pub(crate) fn apply_grant(
         Begun::Go { tx, actor } => (tx, actor),
         Begun::Done(a) => return Ok(a),
     };
-    let Some(spec) = item_spec(&tx, &input.item)? else {
-        return Ok(Err(unknown_item()));
+    let spec = match grantable(&tx, input)? {
+        Ok(spec) => spec,
+        Err(r) => return Ok(Err(r)),
     };
-    if !spec.is_unique() && input.metadata.is_some() {
-        return Ok(Err(Refusal::new(
-            ErrorCode::InvalidArgument,
-            "metadata is for unique items only",
-        )));
-    }
     let quantity = input.quantity.get();
-    if spec.is_unique() && quantity > MAX_UNIQUE_GRANT {
-        return Ok(Err(Refusal::new(
-            ErrorCode::InvalidArgument,
-            "a grant of a unique item is at most 16 units",
-        )));
-    }
     let target = input.character.clone().unwrap_or_else(|| actor.clone());
     let declined = |tx: &Transaction<'_>, reason| {
         record(

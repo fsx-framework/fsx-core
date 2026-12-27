@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Owned vehicles in SQLite.
 //!
-//! `vehicle.register` and the four changes follow the receipt algorithm of
-//! `identity.rs`. A registration derives the vehicle's ID, plate and VIN
+//! `vehicle.register` (`vehicle_register.rs`) and the changes follow the
+//! receipt algorithm of `identity.rs`. A registration derives the vehicle's ID, plate and VIN
 //! from the operation's scoped key, so a retry before commit derives the
 //! same ones and a retry after commit answers the stored receipt. The plate
 //! is the pattern's entry at a derived index, probing forward past plates
@@ -20,7 +20,7 @@
 use crate::StorageError;
 use crate::cached::Cached;
 use crate::identity::{Entry, Key, SqliteStorage, commit, expect_one, integrity, record_key_by};
-use crate::inventory::grants::{Begun, active, begin, spend, spent};
+use crate::inventory::grants::active;
 use crate::inventory::issue::OPERATOR;
 use crate::tx::Transaction;
 use fsx_core::outcome::{Answer, Fault, Refusal, Status};
@@ -29,11 +29,13 @@ use fsx_core::vehicles::{VehicleEvent, VehicleLookup};
 use fsx_domain::groups::{Grade, GroupId};
 use fsx_domain::vehicles::{
     KEYS_VERSION, Keys, Model, PROPS_VERSION, Plate, Props, REGISTER_VERSION, RegisterVehicle,
-    STORE_VERSION, Stored, TRANSFER_VERSION, VIN_LEN, Vehicle, VehicleClass, VehicleId,
-    VehicleOwner, VehicleSettings, VehicleVersion, Vin, default_class,
+    STORE_VERSION, Stored, TRANSFER_VERSION, TransferVehicle, VIN_LEN, Vehicle, VehicleClass,
+    VehicleId, VehicleOwner, VehicleSettings, VehicleVersion, Vin, default_class,
 };
-use fsx_domain::vehicles_ext::{DEREGISTER_VERSION, PLATE_VERSION};
-use fsx_types::{CharacterId, EraId, ErrorCode, OperationId, OperatorName, ReceiptReason};
+use fsx_domain::vehicles_ext::{
+    DEREGISTER_VERSION, PLATE_VERSION, TRANSFER_ANY_VERSION, TransferAny,
+};
+use fsx_types::{CharacterId, EraId, ErrorCode, OperationId, OperatorName};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// Plates probed past the derived index before a registration declines.
@@ -43,7 +45,7 @@ fn corrupt(what: &str) -> Fault {
     Fault::Integrity(format!("stored vehicle has an invalid {what}"))
 }
 
-fn disabled() -> Refusal {
+pub(crate) fn disabled() -> Refusal {
     Refusal::new(ErrorCode::Unsupported, "vehicles are not enabled")
 }
 
@@ -235,13 +237,31 @@ pub(crate) fn taken(conn: &Connection, column: &str, value: &str) -> Result<bool
     .map_err(integrity)
 }
 
+/// The first free plate of the pattern from the index `start`. `None` when
+/// none is free within [`PLATE_PROBES`].
+fn free_plate(
+    conn: &Connection,
+    settings: &VehicleSettings,
+    start: u64,
+) -> Result<Option<Plate>, Fault> {
+    let space = settings.plate.space().max(1);
+    for n in 0..PLATE_PROBES.min(space) {
+        let candidate = settings.plate.nth(start.wrapping_add(n));
+        if !taken(conn, "plate", candidate.as_str())? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
+}
+
 /// The identity a registration derives from `seed`: its ID, its plate (the
-/// first free plate from the derived index) and its VIN. `None` when no
-/// plate is free within [`PLATE_PROBES`].
-fn derive(
+/// `wanted` one, already found free, or the first free plate from the
+/// derived index) and its VIN. `None` when no plate is free.
+pub(crate) fn derive(
     conn: &Connection,
     settings: &VehicleSettings,
     seed: &str,
+    wanted: Option<&Plate>,
 ) -> Result<Option<(VehicleId, Plate, Vin)>, Fault> {
     let d = digest(&["fsx-vehicle", seed]);
     let mut id = [0u8; 16];
@@ -250,15 +270,10 @@ fn derive(
     let mut start = [0u8; 8];
     start.copy_from_slice(&d[16..24]);
     let start = u64::from_be_bytes(start);
-    let space = settings.plate.space().max(1);
-    let mut plate = None;
-    for n in 0..PLATE_PROBES.min(space) {
-        let candidate = settings.plate.nth(start.wrapping_add(n));
-        if !taken(conn, "plate", candidate.as_str())? {
-            plate = Some(candidate);
-            break;
-        }
-    }
+    let plate = match wanted {
+        Some(p) => Some(p.clone()),
+        None => free_plate(conn, settings, start)?,
+    };
     let Some(plate) = plate else {
         return Ok(None);
     };
@@ -278,7 +293,7 @@ fn derive(
 }
 
 /// The result of a registration.
-fn registered_json(v: &Vehicle) -> serde_json::Value {
+pub(crate) fn registered_json(v: &Vehicle) -> serde_json::Value {
     serde_json::json!({
         "vehicleId": v.id.as_str(),
         "plate": v.plate.as_str(),
@@ -293,7 +308,12 @@ fn registered_json(v: &Vehicle) -> serde_json::Value {
 }
 
 /// Insert a new vehicle at version 1 and its first journal row.
-fn insert(tx: &Transaction<'_>, v: &Vehicle, key_id: i64, now: i64) -> Result<(), Fault> {
+pub(crate) fn insert(
+    tx: &Transaction<'_>,
+    v: &Vehicle,
+    key_id: i64,
+    now: i64,
+) -> Result<(), Fault> {
     expect_one(tx.execute_cached(
         "INSERT INTO vehicles (vehicle_id, model, plate, vin, owner_kind, owner_id, min_grade, \
          class, stored, props, version, registered_at, changed_at) \
@@ -341,21 +361,19 @@ pub(crate) fn journal(
 
 /// The class and storage a registration uses: the input's, or the
 /// defaults. `INVALID_ARGUMENT` for a class or garage not configured.
-fn placement(
+pub(crate) fn placement(
     settings: &VehicleSettings,
-    input: &RegisterVehicle,
+    class: Option<&VehicleClass>,
+    stored: Option<&Stored>,
 ) -> Result<(VehicleClass, Stored), Refusal> {
-    let class = input.class.clone().unwrap_or_else(default_class);
+    let class = class.cloned().unwrap_or_else(default_class);
     if !settings.classes.contains_key(&class) {
         return Err(Refusal::new(
             ErrorCode::InvalidArgument,
             "class is not a configured storage class",
         ));
     }
-    let stored = input
-        .stored
-        .clone()
-        .unwrap_or_else(|| settings.default_stored());
+    let stored = stored.cloned().unwrap_or_else(|| settings.default_stored());
     if !settings.knows(&stored) {
         return Err(Refusal::new(
             ErrorCode::InvalidArgument,
@@ -363,117 +381,6 @@ fn placement(
         ));
     }
     Ok((class, stored))
-}
-
-/// Durable `vehicle.register` under the resource's hourly `budget` for the
-/// model.
-pub(crate) fn register(
-    s: &mut SqliteStorage,
-    scope: &Scope,
-    era: &EraId,
-    input: &RegisterVehicle,
-    budget: u32,
-    now: i64,
-) -> Result<(Answer, Vec<VehicleEvent>), Fault> {
-    let Some(settings) = s.vehicles().cloned() else {
-        return Ok((Err(disabled()), Vec::new()));
-    };
-    let intent = input.intent();
-    let (tx, actor) = match begin(s, scope, era, &intent, "vehicle.register")? {
-        Begun::Go { tx, actor } => (tx, actor),
-        Begun::Done(a) => return Ok((a, Vec::new())),
-    };
-    // After the receipt lookup: a stored outcome answers even if the
-    // configuration changed since.
-    let (class, stored) = match placement(&settings, input) {
-        Ok(p) => p,
-        Err(r) => return Ok((Err(r), Vec::new())),
-    };
-    let owner = input.owner(&actor);
-    let resource = scope.resource.as_str();
-    let entry = |status, reason, result| Entry {
-        command: "vehicle.register",
-        version: REGISTER_VERSION,
-        intent: Some(&intent),
-        status,
-        reason,
-        result,
-        subject: Some(owner.id()),
-    };
-    let declined = |tx: &Transaction<'_>, reason| {
-        record_key_by(
-            tx,
-            Key::of(scope),
-            era,
-            &entry(Status::Declined, Some(reason), None),
-            None,
-            now,
-        )
-    };
-    let seed = crate::inventory::instances::seed(
-        scope.actor.kind(),
-        scope.actor.id(),
-        resource,
-        scope.operation.as_str(),
-    );
-    let mut events = Vec::new();
-    let row = if !owner_exists(&tx, &owner)? {
-        declined(&tx, ReceiptReason::RecipientUnavailable)?
-    } else if spent(
-        &tx,
-        resource,
-        "register_vehicles",
-        input.model.as_str(),
-        now,
-    )? + 1
-        > u64::from(budget)
-    {
-        declined(&tx, ReceiptReason::BudgetExceeded)?
-    } else {
-        match derive(&tx, &settings, &seed)? {
-            None => declined(&tx, ReceiptReason::LimitExceeded)?,
-            Some((id, plate, vin)) => {
-                let v = Vehicle {
-                    id,
-                    model: input.model.clone(),
-                    plate,
-                    vin,
-                    owner: owner.clone(),
-                    keys: Keys::default(),
-                    stored,
-                    class,
-                    props: input.props.clone().unwrap_or_else(Props::empty),
-                    version: VehicleVersion::FIRST,
-                };
-                let result = registered_json(&v).to_string();
-                let row = record_key_by(
-                    &tx,
-                    Key::of(scope),
-                    era,
-                    &entry(Status::Committed, None, Some(&result)),
-                    None,
-                    now,
-                )?;
-                insert(&tx, &v, row.key_id, now)?;
-                spend(
-                    &tx,
-                    row.key_id,
-                    resource,
-                    "register_vehicles",
-                    input.model.as_str(),
-                    1,
-                    now,
-                )?;
-                events.push(VehicleEvent::of(&v));
-                row
-            }
-        }
-    };
-    commit(tx)?;
-    Ok((
-        Ok(crate::identity::receipt(&scope.operation, &row)?),
-        events,
-    ))
 }
 
 /// Whether a new owner exists: an active character, or a defined group.
@@ -493,7 +400,7 @@ pub(crate) fn owner_exists(conn: &Connection, owner: &VehicleOwner) -> Result<bo
 /// What an actor may do with a vehicle: (admitted: store it and open its
 /// containers; owns: transfer it and set its keys). A group's member
 /// at the vehicle's minimum grade is admitted; one at the group's manager
-/// grade owns it. A resource-level change has no actor: neither.
+/// grade, if it has one, owns it. A resource-level change has no actor: neither.
 fn rights(
     conn: &Connection,
     v: &Vehicle,
@@ -506,16 +413,20 @@ fn rights(
         VehicleOwner::Character(o) => (v.admits(actor, None), o == actor),
         VehicleOwner::Group { group, .. } => {
             let grade = crate::groups::grade_of(conn, actor.as_str(), group)?;
-            let manager: Option<i64> = conn
+            let manager: Option<Option<i64>> = conn
                 .query_row_cached(
-                    "SELECT manager_min_grade FROM group_definitions WHERE group_id = ?1",
+                    concat!(
+                        "SELECT ",
+                        crate::unmanaged::column!(),
+                        " FROM group_definitions d WHERE d.group_id = ?1"
+                    ),
                     [group.as_str()],
                     |r| r.get(0),
                 )
                 .optional()
                 .map_err(integrity)?;
             let manages = grade
-                .zip(manager)
+                .zip(manager.flatten())
                 .is_some_and(|(g, m)| i64::from(g.get()) >= m);
             (v.admits(actor, grade), manages)
         }
@@ -539,6 +450,12 @@ fn describe(change: &VehicleChange) -> (&'static str, &'static str, &'static str
             "deregister",
             c.intent(),
         ),
+        VehicleChange::TransferAny(c) => (
+            "vehicle.transferAny",
+            TRANSFER_ANY_VERSION,
+            "transfer",
+            c.intent(),
+        ),
     }
 }
 
@@ -549,8 +466,9 @@ fn changed(v: &Vehicle, change: &VehicleChange, version: VehicleVersion) -> Vehi
     match change {
         VehicleChange::Store(c) => next.stored = c.stored.clone(),
         VehicleChange::Props(c) => next.props = c.props.clone(),
-        VehicleChange::Transfer(c) => {
-            next.owner = c.to.clone();
+        VehicleChange::Transfer(TransferVehicle { to, .. })
+        | VehicleChange::TransferAny(TransferAny { to, .. }) => {
+            next.owner = to.clone();
             next.keys = Keys::default();
         }
         VehicleChange::Keys(c) => next.keys = c.keys.clone(),
@@ -604,7 +522,8 @@ pub(crate) fn write(
     Ok(())
 }
 
-/// Durable `vehicle.setStored`, `setProps`, `transfer` and `setKeys`.
+/// Durable changes of a registered vehicle: `vehicle.setStored`, `setProps`,
+/// `transfer`, `setKeys`, `setPlate`, `deregister` and `transferAny`.
 pub(crate) fn change(
     s: &mut SqliteStorage,
     scope: &Scope,
@@ -662,6 +581,10 @@ pub(crate) fn change(
         VehicleChange::Deregister(c) => {
             let holds = crate::vehicles_ext::parts_hold_items(&tx, &vehicle.id)?;
             c.plan(&vehicle, holds)
+        }
+        VehicleChange::TransferAny(c) => {
+            let live = owner_exists(&tx, &c.to)?;
+            c.plan(&vehicle, live)
         }
     };
     let entry = |status, reason, result| Entry {
@@ -819,14 +742,14 @@ pub fn give(
         stored: None,
     };
     let (class, stored) =
-        placement(settings, &input).map_err(|r| StorageError::Refused(r.message.into()))?;
+        placement(settings, None, None).map_err(|r| StorageError::Refused(r.message.into()))?;
     let scope = Scope {
         actor: Actor::Character(character.clone()),
         resource: fsx_types::ResourceName::parse(OPERATOR)
             .map_err(|e| StorageError::Failed(format!("operator resource: {e}")))?,
         operation: operation.clone(),
     };
-    let Some((id, plate, vin)) = derive(tx, settings, &key).map_err(fault)? else {
+    let Some((id, plate, vin)) = derive(tx, settings, &key, None).map_err(fault)? else {
         return Err(refused(
             "no free plate is left in the plate pattern; widen [vehicles] plate_pattern".into(),
         ));
@@ -893,7 +816,10 @@ pub(crate) const CHECKS: &[(&str, &str)] = &[
         "vehicleChangesHaveCommittedReceipts",
         "SELECT CAST(c.change_id AS TEXT) FROM vehicle_changes c \
          LEFT JOIN operation_receipts r ON r.key_id = c.key_id \
-         WHERE r.status IS NOT 'committed' OR r.command IS NOT CASE c.action \
+         WHERE r.status IS NOT 'committed' OR CASE r.command \
+           WHEN 'vehicle.registerAny' THEN 'vehicle.register' \
+           WHEN 'vehicle.transferAny' THEN 'vehicle.transfer' ELSE r.command END \
+         IS NOT CASE c.action \
            WHEN 'register' THEN 'vehicle.register' WHEN 'stored' THEN 'vehicle.setStored' \
            WHEN 'props' THEN 'vehicle.setProps' WHEN 'transfer' THEN 'vehicle.transfer' \
            WHEN 'keys' THEN 'vehicle.setKeys' WHEN 'plate' THEN 'vehicle.setPlate' \
@@ -906,6 +832,8 @@ pub(crate) const CHECKS: &[(&str, &str)] = &[
         // the owner it names, a storage change to its place, a transfer to
         // its recipient, a plate change to its plate. A transfer or a key
         // change was by a character, or a resource-level change by none.
+        // A resource-level registration names its owner, the owner's kind
+        // and the plate it wanted.
         "vehicleReceiptsMatchTheirIntents",
         "SELECT CAST(r.sequence AS TEXT) FROM operation_receipts r \
          JOIN operation_keys k ON k.key_id = r.key_id \
@@ -914,12 +842,20 @@ pub(crate) const CHECKS: &[(&str, &str)] = &[
            (SELECT count(*) FROM vehicle_changes c WHERE c.key_id = r.key_id) <> 1 \
            OR EXISTS (SELECT 1 FROM vehicle_changes c JOIN vehicles v ON v.vehicle_id = c.vehicle_id \
              WHERE c.key_id = r.key_id AND ( \
-               (c.action IN ('transfer', 'keys') AND k.actor_kind IS NOT 'character') \
-               OR (c.action IN ('plate', 'deregister') AND k.actor_id NOT GLOB 'resource:*') \
+               (r.command IN ('vehicle.transfer', 'vehicle.setKeys') \
+                 AND k.actor_kind IS NOT 'character') \
+               OR (r.command IN ('vehicle.setPlate', 'vehicle.deregister', \
+                   'vehicle.transferAny', 'vehicle.registerAny') \
+                 AND k.actor_id NOT GLOB 'resource:*') \
                OR (r.pruned_at IS NULL AND ( \
-                 (c.action = 'register' AND (v.model IS NOT json_extract(r.intent, '$[3]') \
-                   OR c.owner_id IS NOT coalesce(json_extract(r.intent, '$[7]'), \
-                     json_extract(r.intent, '$[2]'), k.actor_id) \
+                 (r.command = 'vehicle.registerAny' AND ( \
+                   c.owner_id IS NOT json_extract(r.intent, '$[2]') \
+                   OR c.owner_kind IS NOT json_extract(r.intent, '$[7]') \
+                   OR c.plate IS NOT coalesce(json_extract(r.intent, '$[9]'), c.plate))) \
+                 OR (r.command = 'vehicle.register' \
+                   AND c.owner_id IS NOT coalesce(json_extract(r.intent, '$[7]'), \
+                     json_extract(r.intent, '$[2]'), k.actor_id)) \
+                 OR (c.action = 'register' AND (v.model IS NOT json_extract(r.intent, '$[3]') \
                    OR v.vehicle_id IS NOT json_extract(r.result, '$.vehicleId') \
                    OR v.vin IS NOT json_extract(r.result, '$.vin'))) \
                  OR (c.action <> 'register' \
@@ -949,8 +885,8 @@ pub(crate) const CHECKS: &[(&str, &str)] = &[
         "registrationsSpendTheirBudget",
         "SELECT CAST(r.sequence AS TEXT) FROM operation_receipts r \
          JOIN operation_keys k ON k.key_id = r.key_id \
-         WHERE r.command = 'vehicle.register' AND r.status = 'committed' \
-         AND (SELECT count(*) FROM grant_spends g WHERE g.key_id = r.key_id) \
+         WHERE r.command IN ('vehicle.register', 'vehicle.registerAny') \
+         AND r.status = 'committed' AND (SELECT count(*) FROM grant_spends g WHERE g.key_id = r.key_id) \
            <> (k.resource <> 'fsx-operator') ORDER BY r.sequence",
     ),
     (

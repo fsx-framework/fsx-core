@@ -391,8 +391,16 @@
     return (input, operationId, cb) => {
       const clean = pick(input, INPUTS[method]);
       if (clean.expectedVersion !== undefined) clean.expectedVersion = decimal(clean.expectedVersion);
+      if (clean.props !== undefined) clean.props = propsIn(clean.props);
       return Adapter.callResource(Adapter.consumer(), method, clean, cb, null, { ...opts, operationId });
     };
+  }
+
+  /** An ordered durable call: the actor's with a handle, the resource's own without one. */
+  function either(method) {
+    const [asActor, own] = [durable(method, ORDERED), staff(method, ORDERED)];
+    return (handle, input, operationId, cb) => (handle === undefined || handle === null
+      ? own(input, operationId, cb) : asActor(handle, input, operationId, cb));
   }
 
   /**
@@ -489,8 +497,6 @@
     return read(undefined);
   }
 
-  const storeAsActor = durable('vehicle.setStored', ORDERED);
-  const storeAny = staff('vehicle.setStored', ORDERED);
 
   const api = {
     /** One page of a group's members, offline ones included, for a manager actor. */
@@ -783,12 +789,9 @@
      * Durable: where the vehicle is: `garage:<id>`, `impound` or `out`.
      * Without a handle, resource-level under vehicle.store_any.
      */
-    fsxVehiclesSetStored(handle, input, operationId, cb) {
-      if (handle === undefined || handle === null) return storeAny(input, operationId, cb);
-      return storeAsActor(handle, input, operationId, cb);
-    },
-    /** Durable: replace the vehicle's props object. */
-    fsxVehiclesSetProps: durable('vehicle.setProps', ORDERED),
+    fsxVehiclesSetStored: either('vehicle.setStored'),
+    /** Durable: replace the vehicle's props object; without a handle under vehicle.update_any. */
+    fsxVehiclesSetProps: either('vehicle.setProps'),
     /** Durable: give the vehicle to another character; clears its keys. */
     fsxVehiclesTransfer: durable('vehicle.transfer', ORDERED),
     /** Durable: replace the vehicle's key holders. */
@@ -866,5 +869,6 @@
   };
 
   for (const [name, fn] of Object.entries(api)) exports(name, fn);
-  globalThis.FSXGameplay = Object.freeze({ readCatalog, oneVehicle });
+  /** Used by server/items.js and server/resource_calls.js. */
+  globalThis.FSXGameplay = Object.freeze({ INPUTS, storedValue, readCatalog, pick, decimal, object, propsIn, oneVehicle, containerRef });
 })();

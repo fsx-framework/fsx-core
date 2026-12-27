@@ -36,6 +36,13 @@
     return n;
   }
 
+  /** The units of every item in the bag, by item ID. */
+  function counts(bag) {
+    const out = {};
+    for (const s of bag.items) out[s.itemId] = (out[s.itemId] || 0) + s.quantity;
+    return out;
+  }
+
   /** The bag's mass in grams from the catalog, or null when an item is unknown. */
   function massOf(bag, defs) {
     let g = 0;
@@ -130,6 +137,11 @@
         const e = entries.get(record);
         return e && e.ok && !e.dirty && !e.busy ? e.bag : null;
       },
+      /** Keep `bag` as the current one of a record whose bag is known. */
+      put(record, bag) {
+        const e = entries.get(record);
+        if (e && e.ok && !e.dirty && !e.busy) e.bag = bag;
+      },
       /** The last bag read, even if a newer read is due, or null. */
       last: (record) => (entries.has(record) ? entries.get(record).bag : null),
       forget: (record) => {
@@ -147,7 +159,7 @@
     });
   }
 
-  const api = Object.freeze({ MAX_QUANTITY, RETRY_MS, RETRIES, count, massOf, canCarry, createCache });
+  const api = Object.freeze({ MAX_QUANTITY, RETRY_MS, RETRIES, count, counts, massOf, canCarry, createCache });
   if (typeof module === 'object' && module && module.exports) module.exports = api;
   root.FSXBags = api;
 })(globalThis);

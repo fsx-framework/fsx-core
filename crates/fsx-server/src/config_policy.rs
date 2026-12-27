@@ -82,7 +82,7 @@ pub(super) fn merge_policy(
     let text = match (given, &path) {
         (Some(text), _) => {
             if text.len() as u64 > MAX_CONFIG_BYTES {
-                return fail("resource_policy exceeds 64 KiB");
+                return fail("resource_policy exceeds 1 MiB");
             }
             text.to_owned()
         }

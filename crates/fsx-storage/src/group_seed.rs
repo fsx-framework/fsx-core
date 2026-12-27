@@ -24,7 +24,7 @@ use crate::tx::Transaction;
 use fsx_domain::group_policy::{GroupDef, Occupancy, Policy, PolicyChange, plan};
 use fsx_domain::groups::{Change, Grade, GroupId, GroupType, Label, MAX_MEMBERSHIPS, TypeRules};
 use fsx_types::{CharacterId, OperatorName};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
 /// Most characters in an offline grant reason.
@@ -57,7 +57,8 @@ fn digest(policy: &Policy) -> String {
         .collect()
 }
 
-/// The policy the world holds now.
+/// The policy the world holds now. A group that no grade manages reads as
+/// managed by its highest grade ([`GroupDef::stored_manager`]).
 fn stored(conn: &Connection) -> Result<Policy, StorageError> {
     let read = failed("group definitions");
     let mut grades: BTreeMap<String, Vec<(u32, Label)>> = BTreeMap::new();
@@ -187,13 +188,51 @@ fn changes(conn: &Connection, wanted: &Policy) -> Result<Vec<PolicyChange>, Stor
         .map_err(|r| StorageError::Refused(r.to_string()))
 }
 
+fn latest_digest(conn: &Connection) -> Result<Option<String>, StorageError> {
+    conn.query_row(
+        "SELECT digest FROM group_policy_revisions ORDER BY revision DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(failed("group policy digest"))
+}
+
+/// Whether `wanted` is a new revision: it changes a row, or only which
+/// groups no grade manages, which the digest alone records.
+fn differs(
+    conn: &Connection,
+    pending: &[PolicyChange],
+    wanted: &str,
+) -> Result<bool, StorageError> {
+    Ok(!pending.is_empty() || latest_digest(conn)?.is_some_and(|d| d != wanted))
+}
+
+/// Name the groups that no grade manages on this connection.
+fn mark_unmanaged<'a>(
+    conn: &Connection,
+    groups: impl Iterator<Item = &'a GroupDef>,
+) -> Result<(), StorageError> {
+    crate::unmanaged::set(conn, groups.map(|d| &d.id)).map_err(failed("unmanaged groups"))
+}
+
+/// Prepare a connection whose configuration defines no policy, because the
+/// groups module is off. The stored policy stays; when its digest shows
+/// that it left some group unmanaged, no grade manages any group here.
+pub fn without_policy(conn: &Connection) -> Result<(), StorageError> {
+    let stored = stored(conn)?;
+    let exact = latest_digest(conn)?.is_none_or(|d| d == digest(&stored));
+    mark_unmanaged(conn, stored.groups().filter(|_| !exact))
+}
+
 /// Read-only: whether the world matches `wanted`, for `check`.
 pub fn verify(conn: &Connection, wanted: &Policy) -> Result<PolicyStatus, StorageError> {
     let pending = changes(conn, wanted)?;
+    let digest = digest(wanted);
     Ok(PolicyStatus {
         revision: latest(conn)?,
-        digest: digest(wanted),
-        changed: !pending.is_empty(),
+        changed: differs(conn, &pending, &digest)?,
+        digest,
     })
 }
 
@@ -220,7 +259,11 @@ pub fn seed_in(
     let pending = changes(tx, wanted)?;
     let current = latest(tx)?;
     let digest = digest(wanted);
-    if pending.is_empty() {
+    mark_unmanaged(
+        tx,
+        wanted.groups().filter(|d| d.manager_min_grade.is_none()),
+    )?;
+    if !differs(tx, &pending, &digest)? {
         return Ok(PolicyStatus {
             revision: current,
             digest,
@@ -314,7 +357,7 @@ fn apply_change(
                 params![
                     def.id.as_str(),
                     def.label.as_str(),
-                    def.manager_min_grade.get(),
+                    def.stored_manager().get(),
                     revision,
                     def.kind.as_str(),
                     def.default_duty
