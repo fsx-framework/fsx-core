@@ -59,8 +59,10 @@ DOCS = tuple(
         "architecture",
         "storage",
         "protocol",
+        "performance",
     )
 )
+IMAGES = ("docs/images/resource-monitor.jpg",)
 # The Corresponding Source: everything needed to build and package the core,
 # without the reserved brand artwork.
 SOURCE_PATHS = [
@@ -245,7 +247,7 @@ def layout(files, platform):
         ("CHANGELOG.md", "CHANGELOG.md"),
         ("SECURITY.md", "SECURITY.md"),
         ("schemas/wire/codes.json", "schemas/wire/codes.json"),
-    ] + [(d, d) for d in DOCS]
+    ] + [(d, d) for d in DOCS + IMAGES]
     for src, _ in pairs:
         if not (ROOT / src).is_file():
             fail(f"{src} is missing")
