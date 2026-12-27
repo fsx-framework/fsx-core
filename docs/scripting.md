@@ -93,7 +93,7 @@ Money amounts are strings in minor units. One call moves at most 100 units of an
 
 ## Quick calls
 
-With `quick_calls = true` in `[adapter]`, `fsx_core` answers simple changes at once and hands them to the core right after. Scripts call the same functions and get the same receipts, only sooner. It is off by default.
+With `quick_calls = true` in `[adapter]`, `fsx_core` answers simple changes at once and hands them to the core right after. Scripts call the same functions and get the same receipts, only sooner. It is off by default. [Performance](performance.md) compares both modes.
 
 | Call | Quick unless |
 |---|---|

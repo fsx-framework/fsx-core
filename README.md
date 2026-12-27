@@ -102,6 +102,7 @@ end, { args = { { name = 'target', type = 'player', self = false }, { name = 'am
 | [Scripting](docs/scripting.md) | Writing resources with the Lua SDK |
 | [Architecture](docs/architecture.md) | How the core works |
 | [Storage](docs/storage.md) | Transactions, receipts, eras, schema |
+| [Performance](docs/performance.md) | How fast calls are, and the two saving modes |
 | [Protocol](docs/protocol.md) | The link between `fsx_core` and the core |
 
 ## Repository layout
