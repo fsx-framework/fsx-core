@@ -64,7 +64,7 @@ const SELF = GetCurrentResourceName();
 const crypto = require('node:crypto');
 const CONVAR = 'fsx_link';
 const REMOVED = 'removed';
-const SDK_VERSION = '1.1.0';
+const SDK_VERSION = '1.1.1';
 const MARK = '[fsx] ';
 /** Binds in flight at once; the core reserves 64 lifecycle slots per link. */
 const BIND_WINDOW = 32;
@@ -1332,6 +1332,7 @@ function start() {
     return;
   }
   bundle = c.bundle;
+  FSXExpiry.watch({ pems: [bundle.ca, bundle.cert], print: (line) => console.log(line), now: Date.now, setInterval, crypto });
   openLink();
   mark('adapter', { ready: true, node: process.versions.node, world: bundle.world });
 }

@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use time::{Duration, OffsetDateTime};
 
 pub const MAX_DAYS: u32 = 90;
-pub const DEFAULT_DAYS: u32 = 30;
+pub const DEFAULT_DAYS: u32 = 90;
 pub const CONVAR: &str = "fsx_link";
 
 pub fn core_name(world: &str) -> String {

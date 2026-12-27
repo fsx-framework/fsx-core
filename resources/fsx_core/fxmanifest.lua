@@ -9,7 +9,7 @@ game 'gta5'
 name 'fsx_core'
 author 'FSX Framework contributors'
 description 'FSX Core adapter and Lua SDK'
-version '1.1.0'
+version '1.1.1'
 node_version '22'
 dependency '/onesync'
 files {
@@ -30,6 +30,7 @@ server_scripts {
     'server/entities.js',
     'server/view.js',
     'server/fresh.js',
+    'server/expiry.js',
     'server/adapter.js',
     'server/gameplay.js',
     'server/resource_calls.js',

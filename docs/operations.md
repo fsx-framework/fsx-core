@@ -94,7 +94,7 @@ To go back before players return, point `current` at the old release and restore
 
 ## Credentials
 
-Credentials last 30 days. `status` warns 14 days before they expire.
+Credentials last 90 days, or 30 days when they were made before 1.1.1. In the last 14 days, `status` and the FXServer console tell you. After that the core does not start until you renew them:
 
 ```sh
 sudo systemctl stop fsx-server@demo

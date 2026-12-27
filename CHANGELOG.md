@@ -2,6 +2,12 @@
 
 FSX Core follows [semantic versioning](https://semver.org).
 
+## 1.1.1
+
+- **Credentials:** new credentials last 90 days instead of 30, and the FXServer console tells you from 14 days before they run out.
+
+Credentials you already have keep their 30 days. [Renew them](docs/operations.md#credentials) once after the upgrade to get 90.
+
 ## 1.1.0
 
 - **Faster answers:** they reach scripts as soon as the core has them instead of on the server's next frame. `FSX.inventory.count`, `has` and `canCarry` answer from memory when `fsx_core` [tracks the bags](docs/scripting.md#reading).
