@@ -4,7 +4,7 @@ FSX Core follows [semantic versioning](https://semver.org).
 
 ## 1.1.0
 
-- **Faster answers:** they reach scripts as soon as the core has them instead of on the server's next frame. `FSX.inventory.count`, `has` and `canCarry` answer from memory.
+- **Faster answers:** they reach scripts as soon as the core has them instead of on the server's next frame. `FSX.inventory.count`, `has` and `canCarry` answer from memory when `fsx_core` [tracks the bags](docs/scripting.md#reading).
 - **Quick calls:** with `[adapter] quick_calls = true`, simple changes of money, items and stored data are answered at once and saved right after. Off by default. [Scripting](docs/scripting.md#quick-calls) lists the calls and what a crash can lose.
 - **Resource-level calls:** pay, charge and read any character or group, register and transfer any vehicle, and add, take and list items in your own stashes and in vehicles, without a player: `FSX.money.payAny`, `chargeAny`, `balanceAny`, `FSX.vehicles.registerAny`, `transferAny`, `FSX.inventory.grantTo`, `takeFrom`, `listContainer`. Each has its own grant.
 - **Limits are optional:** `pay_per_hour`, `pay_per_call` and `economy.clearing_floor` limit new money only when you set them. `vehicles_per_hour` takes `"*"` for all other models.
