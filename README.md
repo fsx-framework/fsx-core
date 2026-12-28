@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fsx-framework/fsx-core/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.1-CB0219?style=flat-square&labelColor=000000" alt="Release: v1.1.1"></a>
+  <a href="https://github.com/fsx-framework/fsx-core/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.2-CB0219?style=flat-square&labelColor=000000" alt="Release: v1.1.2"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89+-CB0219?style=flat-square&labelColor=000000&logo=rust&logoColor=white" alt="Rust: 1.89+"></a>
   <a href="https://docs.fivem.net/docs/"><img src="https://img.shields.io/badge/FiveM-cerulean-F40552?style=flat-square&labelColor=000000&logo=fivem&logoColor=white" alt="FiveM: cerulean"></a>
   <a href="docs/scripting.md"><img src="https://img.shields.io/badge/Lua-5.4-2C2D72?style=flat-square&labelColor=000000&logo=lua&logoColor=white" alt="Lua: 5.4"></a>
@@ -97,6 +97,7 @@ end, { args = { { name = 'target', type = 'player', self = false }, { name = 'am
 | Guide | For |
 |---|---|
 | [Installation](docs/installation.md) | Setting up a server on Linux or Windows |
+| [Containers](docs/containers.md) | Pterodactyl, Pelican and Docker Compose |
 | [Configuration](docs/configuration.md) | Every key of `fsx.toml` and every ConVar |
 | [Operations](docs/operations.md) | Commands, backups, upgrades, credentials, monitoring |
 | [Scripting](docs/scripting.md) | Writing resources with the Lua SDK |

@@ -2,6 +2,10 @@
 
 FSX Core follows [semantic versioning](https://semver.org).
 
+## 1.1.2
+
+- **Pterodactyl and Pelican:** a start script runs the core and FXServer in one container. It creates the world, makes backups, renews the credentials and stops both in order. The console of the panel runs the commands of the core. [Containers and panels](docs/containers.md) also covers Docker Compose.
+
 ## 1.1.1
 
 - **Credentials:** new credentials last 90 days instead of 30, and the FXServer console tells you from 14 days before they run out.

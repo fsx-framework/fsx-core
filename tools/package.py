@@ -53,6 +53,7 @@ DOCS = tuple(
     f"docs/{name}.md"
     for name in (
         "installation",
+        "containers",
         "configuration",
         "operations",
         "scripting",

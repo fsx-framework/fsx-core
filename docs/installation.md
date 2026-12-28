@@ -1,6 +1,6 @@
 # Installation
 
-This guide installs one world, named `demo`, for production. A world is one server's data: its characters, money, items and settings.
+This guide installs one world, named `demo`, for production. A world is one server's data: its characters, money, items and settings. For Pterodactyl, Pelican or Docker, see [Containers and panels](containers.md).
 
 The core runs beside FXServer on the same host and starts first. Keep the release, the configuration, the data and the backups in separate places:
 
