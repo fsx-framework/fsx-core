@@ -12,10 +12,15 @@
  * entity side needs OneSync: CreateVehicleServerSetter, entityRemoved and
  * entity state bags. A native this server build lacks turns its part
  * off.
+ *
+ * The links are written to a file when fsx_core stops and taken over when
+ * it starts, before any script can ask.
  */
 (() => {
 const A = globalThis.FSXAdapter;
 const E = globalThis.FSXEntities;
+const SELF = GetCurrentResourceName();
+const FILE = '.vehicle-links.json';
 const native = (name) => (typeof globalThis[name] === 'function' ? globalThis[name] : null);
 const call = (name, ...args) => {
   const fn = native(name);
@@ -56,6 +61,14 @@ const natives = {
     const s = bag(e);
     if (s) s.set(key, value, true);
   },
+  stateOf: (e, key) => {
+    const s = bag(e);
+    return s ? s[key] : undefined;
+  },
+  all: () => {
+    const list = call('GetAllVehicles');
+    return Array.isArray(list) ? list : [];
+  },
   position: (e) => {
     const c = call('GetEntityCoords', e);
     const p = E.point(c);
@@ -81,14 +94,32 @@ const spawner = E.createSpawner({
     return at ? at.src : null;
   },
   alive: (who) => A.alive(who),
+  running: (name) => A.running(name),
   emit: (event, payload) => A.granted(event, Object.freeze(payload), 'vehicle.read'),
   timers: { setTimeout, clearTimeout },
   now: () => Date.now(),
   mark: A.mark,
 });
 
+/** Link the vehicles a restart of fsx_core left on the road. */
+function takeOver() {
+  const text = LoadResourceFile(SELF, FILE);
+  let list = [];
+  try {
+    list = text ? JSON.parse(text) : [];
+  } catch {
+    A.mark('vehicles.links_unreadable', {});
+  }
+  const r = spawner.takeOver(list);
+  if (r.linked + r.cleared > 0) A.mark('vehicles.taken_over', r);
+}
+
+takeOver();
 if (typeof on === 'function') {
   on('entityRemoved', (entity) => spawner.removed(Number(entity)));
+  on('onResourceStop', (name) => {
+    if (name === SELF) SaveResourceFile(SELF, FILE, JSON.stringify(spawner.links()), -1);
+  });
 }
 const watchBags = native('AddStateBagChangeHandler');
 if (watchBags) {

@@ -56,12 +56,23 @@ pub enum ItemCommand {
         operation: OperationId,
         input: SetBagLimit,
     },
-    /// What is left of the resource's hourly `budget` for an item.
+    /// What is left of the resource's hourly budgets.
     Left {
         at: At,
         resource: ResourceName,
-        item: ItemId,
-        budget: u32,
+        ask: Ask,
+    },
+}
+
+/// Which hourly budgets [`ItemCommand::Left`] asks about, each with its
+/// configured number.
+#[derive(Clone, Debug)]
+pub enum Ask {
+    One(ItemId, u32),
+    /// `more`: the resource has others after these.
+    Page {
+        budgets: Vec<(ItemId, u32)>,
+        more: bool,
     },
 }
 
@@ -127,20 +138,42 @@ impl From<ItemCommand> for Command {
 }
 
 impl<S: Storage> Worker<S> {
+    fn items_left(
+        &mut self,
+        resource: &ResourceName,
+        ask: &Ask,
+        now: i64,
+    ) -> Result<serde_json::Value, Fault> {
+        let (budgets, more) = match ask {
+            Ask::One(item, budget) => {
+                let left = self.storage.items_left(resource, item, *budget, now)?;
+                return Ok(serde_json::json!({ "left": left }));
+            }
+            Ask::Page { budgets, more } => (budgets, *more),
+        };
+        let spent = self.storage.items_spent(resource, now)?;
+        let left: serde_json::Map<_, _> = budgets
+            .iter()
+            .map(|(item, budget)| {
+                let used = spent.get(item.as_str()).copied().unwrap_or(0);
+                let left = u64::from(*budget).saturating_sub(used);
+                (item.as_str().to_owned(), left.into())
+            })
+            .collect();
+        let mut value = serde_json::json!({ "left": left });
+        if more && let Some((last, _)) = budgets.last() {
+            value["next"] = last.as_str().into();
+        }
+        Ok(value)
+    }
+
     pub(super) fn item_command(
         &mut self,
         command: ItemCommand,
         now: i64,
     ) -> Result<Response, Fault> {
-        if let ItemCommand::Left {
-            resource,
-            item,
-            budget,
-            ..
-        } = &command
-        {
-            let left = self.storage.items_left(resource, item, *budget, now)?;
-            return Ok(Response::Value(serde_json::json!({ "left": left })));
+        if let ItemCommand::Left { resource, ask, .. } = &command {
+            return Ok(Response::Value(self.items_left(resource, ask, now)?));
         }
         let Some((at, resource, operation, target)) = command.parts() else {
             return Err(Fault::Executor("an item command without parts".into()));

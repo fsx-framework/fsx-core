@@ -38,6 +38,7 @@ A resource with client scripts must leave out `dependency 'fsx_core'` and start 
 | `fsx_grants` | Capabilities it asks for |
 | `fsx_manage_groups`, `fsx_offers`, `fsx_stashes`, `fsx_data_read` | Groups, offers, stashes and data namespaces it asks for |
 | `fsx_budgets` | Budgets it asks for |
+| `fsx_stash_limit` | How many stashes it may define at runtime, with `stash.manage`: 1–4,096, default 64 |
 
 A declaration is a request. Only what the operator approves takes effect.
 
@@ -93,22 +94,24 @@ Money amounts are strings in minor units. One call moves at most 100 units of an
 
 ## Quick calls
 
-With `quick_calls = true` in `[adapter]`, `fsx_core` answers simple changes at once and hands them to the core right after. Scripts call the same functions and get the same receipts, only sooner. It is off by default. [Performance](performance.md) compares both modes.
+`fsx_core` answers simple changes at once and hands them to the core right after. Scripts call the same functions and get the same receipts, only sooner. With `quick_calls = false` in `[adapter]` they wait until the change is on disk. [Performance](performance.md) compares both modes.
 
 | Call | Quick unless |
 |---|---|
 | `FSX.money.pay` | The resource has a pay budget, or `economy.clearing_floor` is set |
 | `FSX.money.charge` | It names `toGroup` |
 | `FSX.money.move` | |
-| `FSX.inventory.grant` | The item is unique, or it has metadata |
-| `FSX.inventory.takeItem` | The item is unique |
+| `FSX.inventory.grant` | |
+| `FSX.inventory.take` | `expectedVersion` is not the version of the bag |
+| `FSX.inventory.takeItem` | It has `metadata` |
+| `FSX.inventory.setMetadata` | `expectedVersion` is not the version of the bag |
 | `FSX.data.set` | `fsx_core` does not know the stored version yet, or `expectedVersion` is a different one |
 
-This applies to calls without a callback, on the actor's own character. Everything else waits for the core as usual. So does a quick call that may be declined, for example with too little money or a full bag.
+This applies to calls without a callback, on the actor's own character. Item calls are quick when `fsx_core` [keeps the bags in memory](#reading). Everything else waits for the core as usual. So does a quick call that may be declined, for example with too little money or a full bag.
 
 A quick receipt has no `sequence`, and a money receipt no `ledgerId`. `FSX.operation.get(actor, id)` waits for the core and returns the stored receipt with both.
 
-**What a crash can lose.** If FXServer crashes or the machine loses power, changes answered in the last moments may not be saved, although the script received `committed`. A restart of the core or of `fsx_core` loses nothing. Leave the setting off if every `committed` must already be on disk.
+**What a crash can lose.** If FXServer crashes or the machine loses power, changes answered in the last moments may not be saved, although the script received `committed`. A restart of the core or of `fsx_core` loses nothing. Set `quick_calls = false` if every `committed` must already be on disk.
 
 ## Errors
 

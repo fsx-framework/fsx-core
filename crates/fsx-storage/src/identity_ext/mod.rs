@@ -21,6 +21,8 @@ use crate::cached::Cached;
 use crate::identity::{
     Entry, SqliteStorage, commit, expect_one, find, integrity, outside_era, receipt, record,
 };
+use crate::inventory::instances;
+use crate::inventory::issue::grant_key;
 use crate::tx::Transaction;
 use fsx_core::identity::{
     BanFilter, BanView, CheckView, DataEntry, DataEvent, IdentityStorage, LookupView,
@@ -112,7 +114,15 @@ fn bad(what: &str) -> Fault {
 pub(crate) struct StarterItems {
     bag_id: i64,
     bag_version: fsx_domain::inventory::ContainerVersion,
-    plans: Vec<(ItemId, u32, Vec<Change>)>,
+    plans: Vec<(fsx_domain::inventory::Issue, Vec<Change>)>,
+}
+
+fn starter_issue(item: &ItemId, qty: u32) -> Result<fsx_domain::inventory::Issue, Fault> {
+    Ok(fsx_domain::inventory::Issue {
+        item: item.clone(),
+        quantity: fsx_types::Quantity::new(qty).map_err(|_| bad("starter item quantity"))?,
+        note: fsx_domain::inventory::Note::parse(STARTER).map_err(|_| bad("starter item note"))?,
+    })
 }
 
 /// Validate `[identity.starter]` inside the `character.create` transaction
@@ -134,12 +144,21 @@ pub(crate) fn plan_starter_grant(
         }
         let bag = crate::inventory::load_bag(tx, character)?.ok_or_else(|| bad("starter bag"))?;
         let mut specs = Vec::with_capacity(settings.starter.items.len());
+        let mut grants = Vec::with_capacity(settings.starter.items.len());
         for (item, qty) in &settings.starter.items {
             let spec = crate::inventory::item_spec(tx, item)?
                 .ok_or_else(|| Fault::Integrity(format!("starter item {item} is not defined")))?;
             specs.push((item.clone(), spec, *qty));
+            grants.push(starter_issue(item, *qty)?);
         }
-        let planned = match plan_starter(bag.contents.limits(), &specs) {
+        // A unique item's units are minted from the grant key, as an
+        // operator's issuance mints them.
+        let mint = |item: &ItemId, qty| {
+            let of = grants.iter().find(|g| g.item == *item);
+            of.map(|g| instances::mint_all(&grant_key(character, g), qty))
+                .unwrap_or_default()
+        };
+        let planned = match plan_starter(bag.contents.limits(), &specs, mint) {
             Ok(p) => p,
             Err(_) => {
                 return Ok(Err(Refusal::new(
@@ -148,15 +167,10 @@ pub(crate) fn plan_starter_grant(
                 )));
             }
         };
-        let plans = specs
-            .into_iter()
-            .zip(planned)
-            .map(|((item, _, qty), changes)| (item, qty, changes))
-            .collect();
         Some(StarterItems {
             bag_id: bag.id,
             bag_version: bag.version,
-            plans,
+            plans: grants.into_iter().zip(planned).collect(),
         })
     };
     if !settings.starter.money.is_empty() {
@@ -208,29 +222,22 @@ pub(crate) fn apply_starter_grant(
     now: i64,
 ) -> Result<(), Fault> {
     if let Some(starter) = items {
-        for (item, qty, changes) in starter.plans {
+        for (grant, changes) in starter.plans {
+            let minted: Vec<_> = changes.iter().filter_map(|c| c.instance.clone()).collect();
+            let empty = fsx_domain::items::Metadata::empty();
+            instances::create(tx, &minted, &grant.item, &empty, create_key_id)?;
             crate::inventory::write_changes(tx, starter.bag_id, &changes)?;
-            let grant = fsx_domain::inventory::Issue {
-                item: item.clone(),
-                quantity: fsx_types::Quantity::new(qty)
-                    .map_err(|_| bad("starter item quantity"))?,
-                note: fsx_domain::inventory::Note::parse(STARTER)
-                    .map_err(|_| bad("starter item note"))?,
-            };
-            let grant_key = crate::inventory::issue::grant_key(character, &grant);
             crate::inventory::insert_movement(
                 tx,
                 &crate::inventory::Movement {
                     key_id: create_key_id,
-                    item: &item,
-                    quantity: qty,
+                    item: &grant.item,
+                    quantity: grant.quantity.get(),
                     source: None,
                     destination: Some(starter.bag_id),
                     reason: Some(STARTER),
-                    grant_key: Some(&grant_key),
-                    // Starter items are fungible: `check` refuses a unique
-                    // one, so no instance moves.
-                    instances: &[],
+                    grant_key: Some(&grant_key(character, &grant)),
+                    instances: &minted,
                 },
             )?;
         }

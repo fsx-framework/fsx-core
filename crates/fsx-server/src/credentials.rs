@@ -9,6 +9,8 @@
 //! | `core.pem`, `core.key.pem` | The core identity `core.<world>.fsx.invalid` |
 //! | `adapter.sha256` | Pins of authorized adapter certificates, one per line |
 //! | `adapter/` | The adapter's own material, to move to the FXServer side |
+//! | `previous/` | After a renewal: the profile before it, without `adapter/` |
+//! | `next/` | A renewal that stopped midway; the next start finishes it |
 //!
 //! `adapter/adapter.cfg` delivers the bundle as the server-only ConVar
 //! `fsx_link`, restricted to `fsx_core`, which reads it once and overwrites
@@ -24,6 +26,8 @@
 //! identity, so the retired adapter certificate neither chains to the
 //! trusted root nor matches a pin. The root key is never stored, so no later
 //! certificate can be issued under an old root.
+//! A running core renews a profile by itself and trusts the one before it
+//! until that runs out (`renewal.rs`).
 
 use crate::config::Config;
 use rcgen::{
@@ -40,6 +44,8 @@ use time::{Duration, OffsetDateTime};
 pub const MAX_DAYS: u32 = 90;
 pub const DEFAULT_DAYS: u32 = 90;
 pub const CONVAR: &str = "fsx_link";
+/// Where a renewed profile keeps the one before it.
+pub const PREVIOUS: &str = "previous";
 
 pub fn core_name(world: &str) -> String {
     format!("core.{world}.fsx.invalid")
@@ -76,9 +82,9 @@ fn serial() -> Result<SerialNumber, String> {
 }
 
 fn validity(params: &mut CertificateParams, days: u32) {
-    let now = OffsetDateTime::now_utc();
-    params.not_before = now - Duration::minutes(5);
-    params.not_after = now + Duration::days(days.into());
+    let from = OffsetDateTime::now_utc();
+    params.not_before = from - Duration::minutes(5);
+    params.not_after = from + Duration::days(days.into());
 }
 
 fn leaf(
@@ -127,7 +133,7 @@ fn set_mode(_: &Path, _: u32) -> Result<(), String> {
 /// Create `dir` and its missing parents, each one private to the service
 /// account ([`DIR_MODE`] on Unix, whatever the umask). Directories that
 /// already exist keep their mode: the operator chose it.
-fn private_dirs(dir: &Path) -> Result<(), String> {
+pub fn private_dirs(dir: &Path) -> Result<(), String> {
     let mut missing = Vec::new();
     let mut at = Some(dir);
     while let Some(p) = at.filter(|p| !p.as_os_str().is_empty() && !p.exists()) {
@@ -146,7 +152,7 @@ fn private_dirs(dir: &Path) -> Result<(), String> {
 
 /// Create a file that must not exist: a secret is [`SECRET_MODE`] and
 /// anything else [`PUBLIC_MODE`] on Unix, whatever the umask.
-fn write(path: &Path, contents: &str, secret: bool) -> Result<(), String> {
+pub fn write(path: &Path, contents: &str, secret: bool) -> Result<(), String> {
     let mode = if secret { SECRET_MODE } else { PUBLIC_MODE };
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -210,12 +216,18 @@ pub fn provision(cfg: &Config, days: u32) -> Result<serde_json::Value, String> {
             out.display()
         ));
     }
-    generate(cfg, &out, days)
+    generate(cfg, &out, days, None)
 }
 
 /// Write a complete profile for `cfg` into `out`, which may exist only as
-/// an empty directory.
-fn generate(cfg: &Config, out: &Path, days: u32) -> Result<serde_json::Value, String> {
+/// an empty directory. The adapter trusts the new root and, for a renewal,
+/// `also`: the PEM of the root before it.
+pub fn generate(
+    cfg: &Config,
+    out: &Path,
+    days: u32,
+    also: Option<&str>,
+) -> Result<serde_json::Value, String> {
     if days == 0 || days > MAX_DAYS {
         return Err(format!("days must be from 1 to {MAX_DAYS}"));
     }
@@ -257,7 +269,7 @@ fn generate(cfg: &Config, out: &Path, days: u32) -> Result<serde_json::Value, St
         "host": cfg.adapter.listen.ip().to_string(),
         "port": cfg.adapter.listen.port(),
         "serverName": core,
-        "ca": ca_pem,
+        "ca": format!("{ca_pem}{}", also.unwrap_or_default()),
         "cert": adapter_pem,
         "key": adapter_key,
     })
@@ -281,7 +293,7 @@ fn generate(cfg: &Config, out: &Path, days: u32) -> Result<serde_json::Value, St
 }
 
 /// An I/O failure on `path`, for the operator.
-fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
+pub fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
 }
 
@@ -294,7 +306,7 @@ fn beside(dir: &Path, suffix: &str) -> PathBuf {
 
 /// The adapter pins a profile trusts, as written; unreadable pins read as
 /// none, since a rotation replaces them anyway.
-fn pins_in(dir: &Path) -> Vec<String> {
+pub fn pins_in(dir: &Path) -> Vec<String> {
     std::fs::read_to_string(dir.join("adapter.sha256"))
         .unwrap_or_default()
         .lines()
@@ -308,7 +320,7 @@ fn pins_in(dir: &Path) -> Vec<String> {
 /// exactly one complete profile. Before the swap the old profile is still
 /// the trusted one: the new material is discarded. After the swap only the
 /// retired profile's removal was left.
-fn settle(dir: &Path) -> Result<Option<&'static str>, String> {
+pub fn settle(dir: &Path) -> Result<Option<&'static str>, String> {
     let next = beside(dir, ".next");
     let retired = beside(dir, ".retired");
     let mut settled = None;
@@ -328,6 +340,11 @@ fn settle(dir: &Path) -> Result<Option<&'static str>, String> {
     Ok(settled)
 }
 
+/// Whether a rotation stopped midway and [`settle`] has work to do.
+pub fn interrupted(dir: &Path) -> bool {
+    beside(dir, ".next").exists() || beside(dir, ".retired").exists()
+}
+
 /// Replace the profile for `cfg` with a new root, core and adapter identity.
 /// The caller holds the world lock, so no core is serving with the old trust
 /// loaded. The new profile is written whole beside the old one, swapped in by
@@ -342,10 +359,11 @@ pub fn rotate(cfg: &Config, days: u32) -> Result<serde_json::Value, String> {
             dir.display()
         ));
     }
-    let retired_pins = pins_in(&dir);
+    let mut retired_pins = pins_in(&dir);
+    retired_pins.extend(pins_in(&dir.join(PREVIOUS)));
     let next = beside(&dir, ".next");
     let retired = beside(&dir, ".retired");
-    let mut out = match generate(cfg, &next, days) {
+    let mut out = match generate(cfg, &next, days, None) {
         Ok(out) => out,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&next);
@@ -370,8 +388,8 @@ pub fn rotate(cfg: &Config, days: u32) -> Result<serde_json::Value, String> {
     Ok(out)
 }
 
-/// Make the renames in the credentials directory durable (Unix).
-fn sync_parent(dir: &Path) -> Result<(), String> {
+/// Make renames in the directory that holds `dir` durable (Unix).
+pub fn sync_parent(dir: &Path) -> Result<(), String> {
     #[cfg(unix)]
     if let Some(parent) = dir.parent() {
         std::fs::File::open(parent)

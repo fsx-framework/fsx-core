@@ -88,13 +88,22 @@ Changes made after the backup are lost. Operations from before the restore can s
 2. Stop the core and take a verified backup.
 3. Run the new release's `migrate --plan`, then `migrate --apply`. It takes its own snapshot first.
 4. Point `current` at the new release and install its `fsx_core` resource.
-5. Run `check`, start the core, and check a login and a balance.
+5. On Linux with systemd, install the new `packaging/linux/fsx-server@.service`.
+6. Run `check`, start the core, and check a login and a balance.
 
 To go back before players return, point `current` at the old release and restore the backup from step 2. Once the new release has accepted changes, repair forward instead: the old backup does not hold them.
 
 ## Credentials
 
-Credentials last 90 days, or 30 days when they were made before 1.1.1. In the last 14 days, `status` and the FXServer console tell you. After that the core does not start until you renew them:
+Credentials last 90 days, and the core renews them after 45. It writes the new ones into the same `adapter.cfg`, and FXServer loads them when it starts. The old ones keep working for their remaining days, so restart FXServer at least once in that time.
+
+- Give FXServer's account read access to `adapter.cfg`. Do not make it the owner, or the core cannot write the file.
+- Does `server.cfg` run a copy of `adapter.cfg`? Copy the new file there.
+- In the last 14 days of the credentials it uses, `fsx_core` writes a line into the FXServer console.
+
+`renew_credentials = false` in [`[adapter]`](configuration.md#adapter) turns this off. `status` then reports `credentials_expiring` in the last 14 days, and after that the core does not start until you renew them.
+
+Renew them yourself at once if a key may have leaked:
 
 ```sh
 sudo systemctl stop fsx-server@demo
@@ -102,7 +111,7 @@ sudo -u fsx $FSX credentials rotate --config $CFG
 sudo systemctl start fsx-server@demo
 ```
 
-Then run the new `adapter.cfg` with `exec` in FXServer and restart `fsx_core`. The old credentials stop working at once.
+The old credentials stop working at once. Restart FXServer to load the new `adapter.cfg`.
 
 ## Resource access
 
@@ -117,7 +126,7 @@ Restart the core afterwards. To set your own limits, write the resource's table 
 
 ## Quick calls
 
-With [`quick_calls`](scripting.md#quick-calls) on, `fsx_core` keeps open changes in `.quick-calls.json` in its folder when it stops, and sends them at the next start. Do not delete the file or replace the folder while it holds entries, and start `fsx_core` once before `era rotate`: the core refuses changes of an earlier era.
+`fsx_core` keeps open [quick calls](scripting.md#quick-calls) in `.quick-calls.json` in its folder when it stops, and sends them at the next start. Do not delete the file or replace the folder while it holds entries, and start `fsx_core` once before `era rotate`: the core refuses changes of an earlier era.
 
 If the core refuses a change that was already answered, for example because its grant was removed meanwhile, the player's money and items go back to what the core has. The console then shows one line with the event `quick.refused`.
 

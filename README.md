@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fsx-framework/fsx-core/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.2-CB0219?style=flat-square&labelColor=000000" alt="Release: v1.1.2"></a>
+  <a href="https://github.com/fsx-framework/fsx-core/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.0-CB0219?style=flat-square&labelColor=000000" alt="Release: v1.2.0"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89+-CB0219?style=flat-square&labelColor=000000&logo=rust&logoColor=white" alt="Rust: 1.89+"></a>
   <a href="https://docs.fivem.net/docs/"><img src="https://img.shields.io/badge/FiveM-cerulean-F40552?style=flat-square&labelColor=000000&logo=fivem&logoColor=white" alt="FiveM: cerulean"></a>
   <a href="docs/scripting.md"><img src="https://img.shields.io/badge/Lua-5.4-2C2D72?style=flat-square&labelColor=000000&logo=lua&logoColor=white" alt="Lua: 5.4"></a>
@@ -55,6 +55,10 @@ flowchart LR
 | To build | Rust, pinned in `rust-toolchain.toml` |
 
 ## Quick start
+
+On Pterodactyl or Pelican, [FSX Starter](https://github.com/fsx-framework/fsx-starter) sets up the core and the FSX packages with one upload.
+
+From source:
 
 ```sh
 cargo build --release --locked -p fsx-server

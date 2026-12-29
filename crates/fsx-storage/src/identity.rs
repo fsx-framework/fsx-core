@@ -878,6 +878,14 @@ impl Storage for SqliteStorage {
         crate::inventory::grants::left(&self.conn, resource, item, budget, now)
     }
 
+    fn items_spent(
+        &mut self,
+        resource: &fsx_types::ResourceName,
+        now: i64,
+    ) -> Result<std::collections::BTreeMap<String, u64>, Fault> {
+        crate::inventory::grants::spent_items(&self.conn, resource, now)
+    }
+
     fn grant_items(
         &mut self,
         scope: &Scope,

@@ -44,9 +44,13 @@ pub struct Extensions {
     /// Admit a connection, with a warning, when the core is unreachable.
     pub ban_check_fail_open: bool,
     /// Let the adapter answer simple changes from its live copy and hand
-    /// them to the core right after.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// them to the core right after. On unless the owner says no.
+    #[serde(skip_serializing_if = "is_on")]
     pub quick_calls: bool,
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
 }
 
 impl Extensions {
@@ -56,12 +60,12 @@ impl Extensions {
             && self.ace_principals
             && !self.ban_check
             && !self.ban_check_fail_open
-            && !self.quick_calls
+            && self.quick_calls
     }
 }
 
 /// Validate the optional keys; defaults: no client fields, principals on,
-/// gate off.
+/// gate off, quick calls on.
 pub fn extensions(
     client_fields: Option<Vec<String>>,
     ace_principals: Option<bool>,
@@ -95,7 +99,7 @@ pub fn extensions(
         ace_principals: ace_principals.unwrap_or(true),
         ban_check,
         ban_check_fail_open,
-        quick_calls: quick_calls.unwrap_or(false),
+        quick_calls: quick_calls.unwrap_or(true),
     })
 }
 

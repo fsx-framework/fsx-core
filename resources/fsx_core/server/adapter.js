@@ -123,7 +123,7 @@ function notify(hook, ...args) {
  * What server/quick.js does for calls answered by the adapter. Without it
  * every call takes the normal way.
  */
-let quick = { hold: () => false, flush: () => true, normal: () => () => {}, mint() {}, block: () => null, ended() {}, stopped() {}, stop() {} };
+let quick = { hold: () => false, flush: () => true, normal: () => () => {}, mint() {}, block: () => null, registered() {}, ended() {}, stopped() {}, stop() {} };
 
 /**
  * The optional frames asked for at each hello: `money.changed` events,
@@ -466,6 +466,7 @@ const consumers = FSXConsumers.create({
   denied: FSXConsumers.accessHint(declaresGrants, (line) => console.log(line)),
   // A group reader's registration settles once the catalog is cached.
   ready: (name, entry, done) => {
+    quick.registered(name, entry);
     if (!entry.grants.includes('groups.read')) return done();
     return Catalog.load(link, name, entry.instance, done);
   },
@@ -1243,6 +1244,11 @@ globalThis.FSXAdapter = Object.freeze({
   self: () => ({ name: SELF, entry: consumers.ensure(SELF) }),
   /** Whether a consumer resolved earlier is still that running, registered instance. */
   alive: (who) => Boolean(who && who.entry && consumers.get(who.name) === who.entry && who.entry.registered && !who.entry.denied),
+  /** The running, registered instance of a resource by name, or null. */
+  running: (name) => {
+    const entry = consumers.get(name);
+    return entry && entry.registered && !entry.denied ? { name, entry } : null;
+  },
   active: () => linkActive,
   player: (src) => players.get(finalSource(src)) || null,
   sourceOf: (sessionId) => (bySession.has(sessionId) ? bySession.get(sessionId) : null),

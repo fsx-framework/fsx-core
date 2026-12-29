@@ -266,7 +266,7 @@ pub enum Command {
     /// A change the adapter already answered: `command` acts for
     /// `character`, whatever session it names.
     Decided {
-        character: CharacterId,
+        character: Option<CharacterId>,
         command: Box<Command>,
     },
 }
@@ -747,7 +747,7 @@ mod identity_commands;
 pub use identity_commands::{IdentityCommand, ban_value};
 #[path = "executor_items.rs"]
 mod item_commands;
-pub use item_commands::ItemCommand;
+pub use item_commands::{Ask, ItemCommand};
 #[path = "executor_vehicles.rs"]
 mod vehicle_commands;
 pub use vehicle_commands::VehicleCommand;

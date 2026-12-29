@@ -49,6 +49,7 @@ pub struct Entry {
     pub manage_groups: BTreeSet<String>,
     pub data_read: BTreeSet<String>,
     pub budgets: BTreeMap<String, Budget>,
+    pub stash_limit: Option<i64>,
 }
 
 /// A manifest declaration that cannot become a policy, and its line.
@@ -96,6 +97,14 @@ impl Entry {
                             reason: format!("fsx_budgets: {key} is declared twice"),
                         });
                     }
+                    continue;
+                }
+                Field::StashLimit => {
+                    let n = stash_limit(&d.value, e.stash_limit).map_err(|reason| Refusal {
+                        line: Some(d.line),
+                        reason,
+                    })?;
+                    e.stash_limit = Some(n);
                     continue;
                 }
             };
@@ -150,10 +159,11 @@ impl Entry {
             manage_groups: set(raw.manage_groups),
             data_read: set(raw.data_read),
             budgets,
+            stash_limit: raw.stash_limit,
         }
     }
 
-    /// The entry as JSON for a plan: non-empty lists and budgets only.
+    /// The entry as JSON for a plan: what it holds, without empty keys.
     pub fn json(&self) -> Value {
         let mut out = serde_json::Map::new();
         for (key, list) in self.lists() {
@@ -164,11 +174,15 @@ impl Entry {
         if !self.budgets.is_empty() {
             out.insert("budgets".into(), budgets_json(self.budgets.iter()));
         }
+        if let Some(n) = self.stash_limit {
+            out.insert("stash_limit".into(), json!(n));
+        }
         Value::Object(out)
     }
 
-    /// What `self` adds to and removes from `approved`. A budget whose
-    /// value changes is removed at its old value and added at its new one.
+    /// What `self` adds to and removes from `approved`. A budget or stash
+    /// limit whose value changes is removed at its old value and added at
+    /// its new one.
     pub fn diff(&self, approved: &Entry) -> (Value, Value) {
         let side = |a: &Entry, b: &Entry| {
             let mut out = serde_json::Map::new();
@@ -185,6 +199,9 @@ impl Entry {
                 .collect();
             if !budgets.is_empty() {
                 out.insert("budgets".into(), budgets_json(budgets.into_iter()));
+            }
+            if let Some(n) = a.stash_limit.filter(|_| a.stash_limit != b.stash_limit) {
+                out.insert("stash_limit".into(), json!(n));
             }
             Value::Object(out)
         };
@@ -234,6 +251,20 @@ pub fn budget(text: &str) -> Result<(String, Budget), String> {
     }
 }
 
+/// The value of `fsx_stash_limit`, declared once. The config validates its
+/// range and that the resource has `stash.manage`.
+fn stash_limit(text: &str, before: Option<i64>) -> Result<i64, String> {
+    if before.is_some() {
+        return Err("fsx_stash_limit is declared twice".into());
+    }
+    let text = text.trim();
+    let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    match text.parse() {
+        Ok(n) if digits => Ok(n),
+        _ => Err("fsx_stash_limit is a whole number".into()),
+    }
+}
+
 /// A TOML basic string: quotes, backslashes and control characters
 /// escaped, everything else as is (TOML files are UTF-8).
 pub fn quote(s: &str) -> String {
@@ -267,7 +298,8 @@ fn array(list: &BTreeSet<String>) -> String {
 }
 
 /// The whole policy file: the header, then one table per resource in name
-/// order, lists sorted, and budgets as one inline table.
+/// order, lists sorted, then the stash limit, and budgets as one inline
+/// table.
 pub fn emit(entries: &BTreeMap<String, Entry>) -> String {
     let mut out = String::from(HEADER);
     for (name, e) in entries {
@@ -276,6 +308,9 @@ pub fn emit(entries: &BTreeMap<String, Entry>) -> String {
             if !list.is_empty() {
                 out.push_str(&format!("{k} = {}\n", array(list)));
             }
+        }
+        if let Some(n) = e.stash_limit {
+            out.push_str(&format!("stash_limit = {n}\n"));
         }
         if e.budgets.is_empty() {
             continue;

@@ -25,12 +25,13 @@ pub enum Field {
     ManageGroups,
     DataRead,
     Budgets,
+    StashLimit,
 }
 
 /// The manifest keys of each field: the documented plural and the singular
 /// FXServer stores a plural table under (it drops a final `s`, so
 /// `fsx_stashes { }` becomes `fsx_stashe`; `fsx_stash` is accepted too).
-const KEYS: [(&str, Field); 14] = [
+const KEYS: [(&str, Field); 15] = [
     ("fsx_requires", Field::Requires),
     ("fsx_require", Field::Requires),
     ("fsx_grants", Field::Grants),
@@ -45,6 +46,7 @@ const KEYS: [(&str, Field); 14] = [
     ("fsx_data_read", Field::DataRead),
     ("fsx_budgets", Field::Budgets),
     ("fsx_budget", Field::Budgets),
+    ("fsx_stash_limit", Field::StashLimit),
 ];
 
 /// The index in [`KEYS`] of a manifest key.

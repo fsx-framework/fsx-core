@@ -394,7 +394,7 @@ pub fn parse_link(obj: &Object, epoch: &str, link: &str) -> R<Inbound> {
                 req: request(obj)?,
                 call: crate::link::decided::Decided {
                     resource: field(obj, "resource")?,
-                    character: field(obj, "characterId")?,
+                    character: optional(obj, "characterId")?,
                     method: field(obj, "method")?,
                     input,
                     operation: optional(obj, "operationId")?,

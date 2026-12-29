@@ -2,11 +2,13 @@
 'use strict';
 
 /*
- * Tells the owner in the FXServer console that the credentials between
- * fsx_core and the core run out. Loads before server/adapter.js.
+ * Tells the owner in the FXServer console that the credentials fsx_core
+ * holds run out. Loads before server/adapter.js.
  *
- * All certificates of a profile are made together, so the adapter's own
- * ones tell how long the core's last. Only their dates are read.
+ * The core renews them in the middle of their life, and FXServer reads the
+ * new adapter.cfg when it starts. So this line is for a server that ran for
+ * weeks, runs a copy of the file or has the renewal turned off. Only the
+ * dates of the certificates are read.
  *
  * Scripts of one resource share a global scope, so everything here stays
  * inside one function scope.
@@ -32,9 +34,9 @@
     if (days >= WARN_DAYS) return null;
     const date = new Date(at).toISOString().slice(0, 10);
     const when = at <= now ? `ran out on ${date}` : `run out ${days === 0 ? 'within a day' : days === 1 ? 'in 1 day' : `in ${days} days`} (${date})`;
-    const effect = at <= now ? 'The core does not start again until you renew them' : 'After that the core does not start';
-    return `^${at <= now || days < 4 ? 1 : 3}[fsx_core] The credentials of the core ${when}. ${effect}: stop the core, `
-      + 'run "fsx-server credentials rotate --config <your fsx.toml>", start the core and restart FXServer.^7';
+    return `^${at <= now || days < 4 ? 1 : 3}[fsx_core] The credentials for the core ${when}. Restart FXServer to load the renewed ones. `
+      + 'If this line stays, run "fsx-server status --config <your fsx.toml>": the core could not renew them, or your '
+      + 'server.cfg runs an old copy of credentials/<profile>/adapter/adapter.cfg.^7';
   }
 
   /**

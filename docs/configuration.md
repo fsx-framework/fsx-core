@@ -31,7 +31,8 @@ Definitions that are in use are protected. The core refuses to start if an item,
 | `listen` | required | Loopback `IP:port` |
 | `credential_profile` | required | Folder name under `credentials/` |
 | `wire_versions` | required | `["1.0"]` |
-| `quick_calls` | `false` | Answer simple changes of money, items and stored data at once and save them right after. See [Quick calls](scripting.md#quick-calls). |
+| `quick_calls` | `true` | Answer simple changes of money, items and stored data at once and save them right after. With `false`, scripts wait until each change is on disk. See [Quick calls](scripting.md#quick-calls). |
+| `renew_credentials` | `true` | Renew the credentials after half of their 90 days. See [Credentials](operations.md#credentials). |
 | `client_fields` | `[]` | Fields a player's client receives about its own character: `profile`, `job`, `groups`, `balance`, `accounts`, `status`, `session`, `inventory`, `licenses` |
 | `ace_principals` | `true` | Give players the principals `fsx.group.<id>`, `fsx.group.<id>.<grade>`, `fsx.job.<id>` and `fsx.staff.<role>` |
 | `ban_check` | `false` | Refuse banned accounts when they connect. Needs `moderation.read` in `[resources.fsx_core]`. |
@@ -91,7 +92,7 @@ grants = ["moderation.read", "inventory.read", "session.write", "operation.read"
 | `identity.profile.required` | `false` | Require a full profile to create a character |
 | `identity.profile.min_age`, `max_age` | `18`, `100` | Age limits |
 | `identity.numbers.<kind>.pattern` | none | A public number for each character, 8–16 characters: `#` a digit, `A` a capital letter. Up to 6 kinds, for example `citizen`, `phone`, `account`. |
-| `identity.starter.items` | none | Items for a new character, for example `{ water = 2 }` |
+| `identity.starter.items` | none | Items for a new character, for example `{ water = 2 }`. A unique item starts with empty metadata. |
 | `identity.starter.money` | none | Money for a new character by account kind, within `economy.clearing_floor` |
 | `staff.<role>.identifiers` | required | FiveM identifiers with this role, up to 32 |
 | `staff.<role>.rank` | required | 1–100. Staff cannot ban an equal or higher rank. |

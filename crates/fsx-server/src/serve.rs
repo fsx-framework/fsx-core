@@ -14,7 +14,7 @@
 
 use crate::config::Config;
 use crate::link::{self, Ctx};
-use crate::{ids, log, tls, wire};
+use crate::{ids, log, renewal, tls, wire};
 use fsx_core::executor::Executor;
 use fsx_protocol::{Decoder, MAX_FRAME, encode, json::parse_object};
 use fsx_storage::reserve::Reserve;
@@ -49,9 +49,30 @@ pub enum Failure {
 
 struct Shared {
     cfg: Arc<Config>,
-    acceptor: TlsAcceptor,
+    /// Replaced when the credentials are renewed; open links keep theirs.
+    acceptor: Mutex<TlsAcceptor>,
+    /// Held during a renewal, so that only one runs.
+    renewing: Mutex<()>,
     active: Mutex<bool>,
     pending: Mutex<VecDeque<(u64, oneshot::Sender<()>)>>,
+}
+
+impl Shared {
+    /// Renew the credentials when that is due. New links get the result.
+    fn renew(&self) {
+        let Ok(_one) = self.renewing.try_lock() else {
+            return;
+        };
+        if !renewal::due(&self.cfg, true) {
+            return;
+        }
+        match renewal::server_config(&self.cfg, true) {
+            Ok(tls) => {
+                *self.acceptor.lock().unwrap_or_else(|e| e.into_inner()) = TlsAcceptor::from(tls);
+            }
+            Err(e) => log::event("credentials.unusable", json!({"error": e})),
+        }
+    }
 }
 
 /// Releases the active-adapter slot when the link ends by any path.
@@ -71,11 +92,7 @@ fn storage_failure(e: fsx_storage::StorageError) -> Failure {
 }
 
 pub fn run(cfg: Config) -> Result<(), Failure> {
-    let creds = tls::load(&cfg).map_err(Failure::Config)?;
-    if creds.days_left < 14 {
-        log::event("credentials.expiring", json!({"daysLeft": creds.days_left}));
-    }
-    let server_tls = tls::server_config(&cfg, creds).map_err(Failure::Config)?;
+    renewal::preflight(&cfg).map_err(Failure::Config)?;
     let db = cfg.storage.path.clone();
     // A missing data directory or world needs the operator (exit 2, never
     // retried by a supervisor); refuse it before the lock file is created.
@@ -93,6 +110,7 @@ pub fn run(cfg: Config) -> Result<(), Failure> {
     let port = std::net::TcpListener::bind(cfg.adapter.listen)
         .and_then(|l| l.set_nonblocking(true).map(|()| l))
         .map_err(|e| Failure::Runtime(format!("listen {}: {e}", cfg.adapter.listen)))?;
+    let server_tls = renewal::server_config(&cfg, false).map_err(Failure::Config)?;
     // Seed or confirm group definitions before admitting any work; a change
     // that would drop members refuses startup with its reason.
     crate::groups_admin::seed(&cfg, &mut conn).map_err(storage_failure)?;
@@ -257,7 +275,8 @@ async fn listen(
     *started = Some(now);
     let shared = Arc::new(Shared {
         cfg: cfg.clone(),
-        acceptor: TlsAcceptor::from(server_tls),
+        acceptor: Mutex::new(TlsAcceptor::from(server_tls)),
+        renewing: Mutex::new(()),
         active: Mutex::new(false),
         pending: Mutex::new(VecDeque::new()),
     });
@@ -278,6 +297,10 @@ async fn listen(
     let mut links = tokio::task::JoinSet::new();
     let mut serial: u64 = 0;
     let mut fault_check = tokio::time::interval(Duration::from_millis(250));
+    let mut renewals = tokio::time::interval_at(
+        tokio::time::Instant::now() + renewal::CHECK_EVERY,
+        renewal::CHECK_EVERY,
+    );
     let mut last_heartbeat = now;
     let mut reserve = ReserveWatch::new(&cfg);
     let reason = loop {
@@ -325,6 +348,11 @@ async fn listen(
                     crate::status::run_heartbeat(&cfg.storage.path, &epoch, now, current);
                     last_heartbeat = current;
                 }
+            }
+            _ = renewals.tick() => {
+                // Writes and syncs files: not on the thread that serves.
+                let shared = shared.clone();
+                drop(tokio::task::spawn_blocking(move || shared.renew()));
             }
             Some(_) = links.join_next(), if !links.is_empty() => {}
         }
@@ -560,8 +588,12 @@ async fn connection(
 type Handshake = (TlsStream<TcpStream>, Decoder, Vec<Vec<u8>>, wire::Hello);
 
 async fn handshake(tcp: TcpStream, shared: &Shared) -> Result<Handshake, String> {
-    let mut stream = shared
+    let acceptor = shared
         .acceptor
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let mut stream = acceptor
         .accept(tcp)
         .await
         .map_err(|e| format!("tls: {e}"))?;

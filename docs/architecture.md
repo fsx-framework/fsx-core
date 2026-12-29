@@ -47,7 +47,7 @@ sequenceDiagram
 
 A script therefore never sees a success that is not on disk, and its view already shows the change when the receipt arrives.
 
-With [quick calls](scripting.md#quick-calls) on, `fsx_core` answers simple changes itself from the player's cached view and then sends them through the same steps, in the same order. Until the core has answered, it keeps them and sends them again after a lost link. The operation ID makes sure that each runs once.
+With [quick calls](scripting.md#quick-calls), `fsx_core` answers simple changes itself from the player's cached view and then sends them through the same steps, in the same order. Until the core has answered, it keeps them and sends them again after a lost link. The operation ID makes sure that each runs once.
 
 ## The executor
 
@@ -84,7 +84,7 @@ A view holds the fields a server needs all the time: profile, job, groups, balan
 | Event | Result |
 |---|---|
 | A resource restarts | Its registrations end; stored state is unaffected |
-| `fsx_core` restarts | Calls fail with `UNAVAILABLE` until it is back, and open durable calls return `OUTCOME_UNKNOWN`. Event handlers, commands and RPCs are registered again. Players choose their character again. Open quick calls are kept in a file and sent at the next start. |
+| `fsx_core` restarts | Calls fail with `UNAVAILABLE` until it is back, and open durable calls return `OUTCOME_UNKNOWN`. Event handlers, commands and RPCs are registered again. Players choose their character again. Spawned vehicles stay linked. Open quick calls are kept in a file and sent at the next start. |
 | The link drops | Players stay connected, calls fail with `UNAVAILABLE`, and `fsx_core` reconnects and rebinds everyone. Durable calls already sent return `OUTCOME_UNKNOWN`. |
 | FXServer crashes | Committed work is safe. Quick calls not yet with the core are lost. |
 | The core crashes | Committed work is safe. Work without an answer is settled by its operation ID. |

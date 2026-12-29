@@ -110,6 +110,7 @@ struct RawAdapter {
     ban_check: Option<bool>,
     ban_check_fail_open: Option<bool>,
     quick_calls: Option<bool>,
+    renew_credentials: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +284,10 @@ pub struct Adapter {
     pub listen: SocketAddr,
     pub credential_profile: String,
     pub wire_versions: Vec<String>,
+    /// Whether the core renews its credential profile by itself
+    /// (`renewal.rs`). Left out of the digest input at the default.
+    #[serde(skip_serializing_if = "is_true")]
+    pub renew_credentials: bool,
     /// Settings the core hands to the adapter. Left out of the digest input
     /// at their defaults, so an older config keeps its digest.
     #[serde(skip_serializing_if = "crate::adapter_ext::Extensions::is_default")]
@@ -314,6 +319,10 @@ pub struct Resource {
     /// the default.
     #[serde(skip_serializing_if = "is_default_stash_limit")]
     pub stash_limit: u32,
+}
+
+fn is_true(on: &bool) -> bool {
+    *on
 }
 
 fn is_default_stash_limit(n: &u32) -> bool {
@@ -664,6 +673,7 @@ fn adapter(raw: RawAdapter) -> Result<Adapter, ConfigError> {
         listen,
         credential_profile: raw.credential_profile,
         wire_versions: raw.wire_versions,
+        renew_credentials: raw.renew_credentials.unwrap_or(true),
         ext,
     })
 }

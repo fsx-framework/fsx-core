@@ -2,6 +2,23 @@
 
 FSX Core follows [semantic versioning](https://semver.org).
 
+## 1.2.0
+
+- **Quick calls are on by default:** simple changes of money, items and stored data are answered at once and saved right after. `[adapter] quick_calls = false` makes scripts wait for the disk, as before.
+- **More quick calls:** unique items, items from a certain slot (`FSX.inventory.take`) and item details (`FSX.inventory.setMetadata`). [Scripting](docs/scripting.md#quick-calls) lists all of them.
+- **Credentials renew themselves:** the core makes new ones after half of their time, and also when they have run out. The old ones work until then, and FXServer loads the new ones at its next start. [Operations](docs/operations.md#credentials)
+- **Vehicles:** a restart of `fsx_core` keeps the link between spawned vehicles and their records. `fromEntity`, `entityOf` and `despawn` go on working.
+- **Starter items:** may be unique, for example an ID card.
+- **Stash limit:** a manifest can ask for it with `fsx_stash_limit`.
+- **`fsx-server check`:** `daysLeft` below 0 shows for how long credentials have been over.
+
+Before you upgrade:
+
+- Update the core and `fsx_core` together. `fsx_core` 1.0.4 and older cannot connect to this core.
+- With quick calls, a crash of FXServer or a power loss can lose the changes of the last moments. Set `quick_calls = false` if every change must be on disk before a script goes on.
+- FXServer's account needs read access to `adapter.cfg`. Do not make it the owner: the core writes the new credentials into this file.
+- On Linux with systemd, install the new `fsx-server@.service`. The old one does not let the core write its credentials.
+
 ## 1.1.2
 
 - **Pterodactyl and Pelican:** a start script runs the core and FXServer in one container. It creates the world, makes backups, renews the credentials and stops both in order. The console of the panel runs the commands of the core. [Containers and panels](docs/containers.md) also covers Docker Compose.

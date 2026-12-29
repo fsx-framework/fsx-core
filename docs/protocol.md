@@ -58,7 +58,7 @@ sequenceDiagram
 | `register`, `retire` | to core | A resource instance starts or stops |
 | `bind`, `close` | to core | A player connects or leaves |
 | `call` | to core | An SDK method, with `operationId` when durable |
-| `decided` | to core | With `quick_calls`: a change `fsx_core` already answered |
+| `decided` | to core | [Quick calls](scripting.md#quick-calls): a change `fsx_core` already answered |
 | `repair`, `installed` | to core | Ask for a fresh view; confirm that a view is in place |
 | `snapshot` | to adapter | A complete player view |
 | `changes` | to adapter | Changed view fields, in commit order |

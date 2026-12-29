@@ -29,9 +29,9 @@ reserve_mib = 2048
 listen = "127.0.0.1:32140"
 credential_profile = "demo-local"
 wire_versions = ["1.0"]
-# Answer simple money, item and data changes at once and save them right
-# after. Off: a script waits until each change is on disk.
-# quick_calls = true
+# Simple money, item and data changes are answered at once and saved right
+# after. With false, a script waits until each change is on disk.
+# quick_calls = false
 
 # The starter character selector.
 [resources.character_selector]

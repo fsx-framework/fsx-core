@@ -13,21 +13,29 @@ use super::{End, Flight, Link};
 use crate::calls::{call_command, invalid};
 use crate::modules;
 use crate::wire::Req;
-use fsx_core::executor::{At, Command, ItemCommand, Lane};
+use fsx_core::executor::{Ask, At, Command, ItemCommand, Lane};
 use fsx_core::outcome::Refusal;
+use fsx_domain::inventory::ItemId;
 use fsx_protocol::{Object, Value};
 use fsx_types::{CharacterId, ErrorCode, Generation, OperationId, ResourceName, SessionId};
+use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::time::{Duration, Instant};
 
-/// The remaining hourly budget of one item, asked for by the adapter.
+/// The remaining hourly budget of one item or of all, asked for by the
+/// adapter.
 const LEFT: &str = "inventory.left";
+/// Budgets in one answer: a wire object has at most 128 entries.
+const LEFT_PAGE: usize = 128;
 /// What the adapter may decide, and the grant each needs.
 pub const METHODS: &[(&str, &str)] = &[
     ("money.pay", "money.pay"),
     ("money.charge", "money.charge"),
     ("money.move", "money.move"),
     ("inventory.grant", "inventory.grant"),
+    ("inventory.take", "inventory.take"),
     ("inventory.takeItem", "inventory.take"),
+    ("inventory.setMetadata", "inventory.metadata"),
     ("data.set", "data.write"),
 ];
 
@@ -35,7 +43,8 @@ pub const METHODS: &[(&str, &str)] = &[
 #[derive(Clone, Debug)]
 pub struct Decided {
     pub resource: ResourceName,
-    pub character: CharacterId,
+    /// Whose change it is. Only the question about budgets names nobody.
+    pub character: Option<CharacterId>,
     pub method: String,
     pub input: Object,
     pub operation: Option<OperationId>,
@@ -70,6 +79,25 @@ fn nobody() -> Result<At, Refusal> {
     Ok(At {
         session: SessionId::parse("decided").map_err(|_| invalid("session"))?,
         generation: Generation::ZERO,
+    })
+}
+
+fn item_id(text: &str) -> Result<ItemId, Refusal> {
+    ItemId::parse(text).map_err(|_| invalid("itemId and after must be item IDs"))
+}
+
+/// The budgets after `after` in the order of their item IDs, a page of them.
+fn page(budgets: &BTreeMap<String, u32>, after: Option<&ItemId>) -> Result<Ask, Refusal> {
+    let from = after.map_or(Bound::Unbounded, |a| Bound::Excluded(a.as_str()));
+    let mut rest = budgets.range::<str, _>((from, Bound::Unbounded));
+    let page = rest
+        .by_ref()
+        .take(LEFT_PAGE)
+        .map(|(id, n)| Ok((item_id(id)?, *n)))
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    Ok(Ask::Page {
+        budgets: page,
+        more: rest.next().is_some(),
     })
 }
 
@@ -153,6 +181,9 @@ impl Link {
         };
         let command = crate::items::resolve(command, Some(policy), cfg)?;
         let command = crate::money_ext::budgeted(command, Some(policy));
+        if call.character.is_none() {
+            return Err(invalid("characterId is required"));
+        }
         Ok(Command::Decided {
             character: call.character.clone(),
             command: Box::new(command),
@@ -160,26 +191,29 @@ impl Link {
     }
 
     fn left(&self, call: &Decided, policy: &crate::config::Resource) -> Result<Command, Refusal> {
-        let item = match call.input.get("itemId") {
-            Some(Value::Str(s)) => fsx_domain::inventory::ItemId::parse(s).ok(),
-            _ => None,
-        }
-        .ok_or_else(|| invalid("itemId must be an item ID"))?;
-        let budget = policy.budgets.grant_items_per_hour.get(item.as_str());
-        let budget = *budget.ok_or_else(|| {
-            Refusal::new(
-                ErrorCode::Forbidden,
-                "the resource has no grant budget for this item",
-            )
-        })?;
+        let budgets = &policy.budgets.grant_items_per_hour;
+        let ask = match (call.input.get("itemId"), call.input.get("after")) {
+            (Some(Value::Str(id)), None) => {
+                let item = item_id(id)?;
+                let budget = budgets.get(item.as_str()).ok_or_else(|| {
+                    Refusal::new(
+                        ErrorCode::Forbidden,
+                        "the resource has no grant budget for this item",
+                    )
+                })?;
+                Ask::One(item, *budget)
+            }
+            (None, None) => page(budgets, None)?,
+            (None, Some(Value::Str(id))) => page(budgets, Some(&item_id(id)?))?,
+            _ => return Err(invalid("itemId and after must be item IDs")),
+        };
         Ok(Command::Decided {
             character: call.character.clone(),
             command: Box::new(
                 ItemCommand::Left {
                     at: nobody()?,
                     resource: call.resource.clone(),
-                    item,
-                    budget,
+                    ask,
                 }
                 .into(),
             ),

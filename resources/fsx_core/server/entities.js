@@ -25,6 +25,9 @@
  * entity is removed by anything else is spawned again where it was last
  * seen, if the core still has it where the spawn left it; at most
  * RESPAWN_LIMIT times a minute.
+ *
+ * The entities outlive a restart of fsx_core. `links` lists the index for
+ * the next start, and `takeOver` links again what is still there.
  */
 (function (root) {
   const ID = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -133,11 +136,14 @@
    *   (the owning player's source, or -1), `bucket(e, n)`, `persist(e)`,
    *   `state(e, key, value)` (replicated), `position(e)` -> `{ x, y, z,
    *   heading }` or null, `driver(e)` (the ped in the driver's seat, or 0),
-   *   `warp(source, e)` (false without a living ped);
+   *   `warp(source, e)` (false without a living ped), `stateOf(e, key)`,
+   *   `all()` (every vehicle entity);
    * - `get(who, vehicleId, cb)`: vehicle.get as that resource;
    * - `setStored(who, actor, input, operationId, cb)`: vehicle.setStored;
    * - `sourceOf(actor)`: the player of a current handle, or null;
    * - `alive(who)`: whether that resource instance still runs;
+   * - `running(name)`: the running, registered instance of that resource,
+   *   or null;
    * - `emit(event, payload)`: a notice for resources holding vehicle.read;
    * - `timers` { setTimeout, clearTimeout, setInterval?, clearInterval? },
    *   `now()`, `mark(event, fields)`.
@@ -352,7 +358,9 @@
         d.mark('vehicles.respawn_stopped', { vehicleId: link.vehicleId, limit: RESPAWN_LIMIT });
         return;
       }
-      if (!d.alive(link.who)) {
+      // A link taken over from before a restart knows its resource by name.
+      const who = link.who || d.running(link.resource);
+      if (!who || !d.alive(who)) {
         d.mark('vehicles.respawn_skipped', { vehicleId: link.vehicleId, reason: 'resource stopped' });
         return;
       }
@@ -362,7 +370,7 @@
         answered = true;
         d.mark('vehicles.respawn_skipped', { vehicleId: link.vehicleId, reason: 'no answer' });
       }, READ_WAIT_MS);
-      const refused = d.get(link.who, link.vehicleId, (v, e) => {
+      const refused = d.get(who, link.vehicleId, (v, e) => {
         if (answered) return;
         answered = true;
         d.timers.clearTimeout(guard);
@@ -371,7 +379,7 @@
           d.mark('vehicles.respawn_skipped', { vehicleId: link.vehicleId, reason: e ? e.code : 'moved' });
           return;
         }
-        const made = materialize(link.who, v, link.place);
+        const made = materialize(who, v, link.place);
         if (made.error) {
           d.mark('vehicles.respawn_failed', { vehicleId: link.vehicleId });
           return;
@@ -380,7 +388,7 @@
         made.link.previous = link.previous;
         made.link.respawns = [...recent, now];
         sendProps(made.link);
-        d.emit('vehicle.spawned', { ...publicLink(made.link), resource: link.who.name, respawned: true });
+        d.emit('vehicle.spawned', { ...publicLink(made.link), resource: who.name, respawned: true });
       });
       if (refused) {
         answered = true;
@@ -416,6 +424,49 @@
       return true;
     }
 
+    /** Every link as plain data, for `takeOver` after a restart of fsx_core. */
+    function links() {
+      return index.all().map((l) => ({
+        vehicleId: l.vehicleId, entity: l.entity, netId: l.netId, resource: l.who ? l.who.name : l.resource,
+        plate: l.plate, model: l.model, stored: l.stored, previous: l.previous, place: l.place,
+      }));
+    }
+
+    /** Whether `l` has the shape `links` writes. */
+    function sound(l) {
+      return Boolean(l) && typeof l === 'object' && typeof l.vehicleId === 'string' && ID.test(l.vehicleId)
+        && Number.isInteger(l.entity) && typeof l.resource === 'string'
+        && l.place !== null && typeof l.place === 'object' && point(l.place) !== null;
+    }
+
+    /**
+     * Link again what `links` listed before a restart: each entity that
+     * still exists under its net ID and carries its vehicle's ID. One that
+     * went away meanwhile is not spawned again, since the script that
+     * spawned it may have tidied up. An ID on any other vehicle was written
+     * while nobody guarded it and is taken off. Returns the counts.
+     */
+    function takeOver(list) {
+      const result = { linked: 0, gone: 0, cleared: 0 };
+      for (const l of Array.isArray(list) ? list.filter(sound) : []) {
+        const there = d.natives.exists(l.entity) && (d.natives.netId(l.entity) || null) === l.netId
+          && d.natives.stateOf(l.entity, BAG_ID) === l.vehicleId;
+        if (!there || index.vehicle(l.vehicleId) || index.entity(l.entity)) {
+          result.gone++;
+          continue;
+        }
+        index.add({ ...l, who: null, place: { ...l.place }, respawns: [] });
+        result.linked++;
+      }
+      for (const entity of d.natives.all()) {
+        const id = d.natives.stateOf(entity, BAG_ID);
+        if (id === undefined || id === null || index.entity(entity)) continue;
+        d.natives.state(entity, BAG_ID, null);
+        result.cleared++;
+      }
+      return result;
+    }
+
     /** Remember where persistent vehicles are, for a respawn. */
     function track() {
       for (const link of index.all()) {
@@ -435,6 +486,8 @@
       removed,
       bagChanged,
       track,
+      links,
+      takeOver,
       index,
       /** The vehicleId linked to `ref`, or null. */
       fromEntity: (ref) => {

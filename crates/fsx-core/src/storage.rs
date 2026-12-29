@@ -34,6 +34,7 @@ use fsx_domain::vehicles::{
 };
 use fsx_domain::vehicles_ext::{Deregister, RegisterAny, RegisterBudget, SetPlate, TransferAny};
 use fsx_types::{AccountId, CharacterId, EraId, ErrorCode, OperationId, ResourceName};
+use std::collections::BTreeMap;
 
 /// The stable actor a receipt is scoped to: the account during selection,
 /// the character during gameplay, or the resource itself for a resource-level
@@ -643,6 +644,16 @@ pub trait Storage: crate::identity::IdentityStorage + crate::admin::AdminStorage
     ) -> Result<u32, Fault> {
         let _ = (resource, item, budget, now);
         Ok(0)
+    }
+
+    /// Units of each item `resource` granted within the hour before `now`.
+    fn items_spent(
+        &mut self,
+        resource: &ResourceName,
+        now: i64,
+    ) -> Result<BTreeMap<String, u64>, Fault> {
+        let _ = (resource, now);
+        Ok(BTreeMap::new())
     }
 
     /// `inventory.grant` by the ready character in `scope`:

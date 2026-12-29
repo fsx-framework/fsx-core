@@ -32,9 +32,10 @@ RestartSec=5
 RestartPreventExitStatus=2
 UMask=0077
 
-# Writable data only; the release and the credentials stay read-only.
+# Writable: the data, and the credentials, which the core renews in place.
+# The release stays read-only.
 ProtectSystem=strict
-ReadWritePaths=/var/lib/fsx/%i
+ReadWritePaths=/var/lib/fsx/%i -/etc/fsx/%i/credentials
 ReadOnlyPaths=/etc/fsx/%i /opt/fsx
 ProtectHome=yes
 PrivateTmp=yes

@@ -120,6 +120,31 @@ pub(crate) fn spent(
     u64::try_from(n).map_err(|_| Fault::Integrity("a negative grant spend".into()))
 }
 
+/// What `resource` spent of its item budgets in the hour before `now`, for
+/// every item it granted.
+pub(crate) fn spent_items(
+    conn: &Connection,
+    resource: &fsx_types::ResourceName,
+    now: i64,
+) -> Result<std::collections::BTreeMap<String, u64>, Fault> {
+    let mut rows = conn
+        .prepare_cached(
+            "SELECT subject, sum(quantity) FROM grant_spends \
+             WHERE resource = ?1 AND budget = 'grant_items' AND at > ?2 GROUP BY subject",
+        )
+        .map_err(integrity)?;
+    rows.query_map(params![resource.as_str(), now - WINDOW_SECS], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })
+    .map_err(integrity)?
+    .map(|row| {
+        let (item, n) = row.map_err(integrity)?;
+        let n = u64::try_from(n).map_err(|_| Fault::Integrity("a negative grant spend".into()))?;
+        Ok((item, n))
+    })
+    .collect()
+}
+
 /// What is left of `resource`'s hourly `budget` for granting `item`.
 pub(crate) fn left(
     conn: &Connection,

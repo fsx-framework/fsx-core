@@ -38,6 +38,7 @@ mod money_any;
 mod money_ext;
 mod needs;
 mod policy_file;
+mod renewal;
 mod resources_sync;
 mod serve;
 mod shop;
@@ -328,7 +329,7 @@ fn credentials_rotate(cfg: &Config) -> Result<Value, Failure> {
         json!({"profile": cfg.adapter.credential_profile, "days": out["days"]}),
     );
     out["ok"] = true.into();
-    out["next"] = "deliver adapter/adapter.cfg to the FXServer host, start the core, then restart fsx_core; the retired adapter credential is refused".into();
+    out["next"] = "deliver adapter/adapter.cfg to the FXServer host, start the core, then restart FXServer; the retired adapter credential is refused".into();
     Ok(out)
 }
 
@@ -581,11 +582,13 @@ fn check(cfg: &Config, server_cfg: Option<&Path>) -> Result<Value, Failure> {
     // The world's default account kind and wallets still to assign one.
     let money = money_ext::pending(cfg, &conn)?;
     // The credential profile serve would load, never its key material.
-    let creds = tls::load(cfg).map_err(|e| {
+    let refused = |e| {
         Failure::Refused(format!(
             "credentials: {e}; run provision for a new installation or credentials rotate to replace the profile"
         ))
-    })?;
+    };
+    renewal::preflight(cfg).map_err(refused)?;
+    let creds = tls::load(cfg).ok();
     let mut out = summary(cfg);
     out["ok"] = true.into();
     if let Some(pending) = inventory {
@@ -612,8 +615,10 @@ fn check(cfg: &Config, server_cfg: Option<&Path>) -> Result<Value, Failure> {
     });
     out["credentials"] = json!({
         "profile": cfg.adapter.credential_profile,
-        "daysLeft": creds.days_left,
-        "adapterPins": creds.pins.iter().map(|p| credentials::hex(p)).collect::<Vec<_>>(),
+        "daysLeft": tls::days_left(&credentials::profile_dir(cfg)),
+        "renewal": renewal::due(cfg, false),
+        "previousAdapterPins": credentials::pins_in(&credentials::profile_dir(cfg).join(credentials::PREVIOUS)),
+        "adapterPins": creds.iter().flat_map(|c| &c.pins).map(|p| credentials::hex(p)).collect::<Vec<_>>(),
     });
     // Reported rather than implied: `check` leaves these to the
     // operator. Package integrity is checked against the package's

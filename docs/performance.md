@@ -2,12 +2,12 @@
 
 ![The resource monitor of FiveM with FSX and its packages running](images/resource-monitor.jpg)
 
-With the FSX packages running, all scripts together take about 0.1 ms per frame on a player's PC. On the server, FSX saves a payment to disk in about 4 ms, and you choose whether scripts wait for that.
+With the FSX packages running, all scripts together take about 0.1 ms per frame on a player's PC. On the server, a payment is on disk after about 4 ms, and you choose whether scripts wait for that.
 
 | Mode | Setting | A script gets its answer | If FXServer crashes |
 |---|---|---|---|
-| **Saving mode** (default) | `quick_calls = false` | Once the change is on disk, after about 4 ms | Every change a script was told about is saved |
-| **Quick mode** | `quick_calls = true` | At once, after about 0.2 ms; the change is on disk about 4 ms later | Changes of the last moments can be lost |
+| **Quick mode** (default) | `quick_calls = true` | At once, after about 0.2 ms; the change is on disk about 4 ms later | Changes of the last moments can be lost |
+| **Saving mode** | `quick_calls = false` | Once the change is on disk, after about 4 ms | Every change a script was told about is saved |
 
 Set it in [`[adapter]`](configuration.md#adapter) and restart the core. Scripts need no change.
 
@@ -27,13 +27,13 @@ These are medians with one player online, on a Ryzen 9 9900X with an NVMe SSD an
 
 ## Is 4 ms slow?
 
-No. Players do not notice it, and the server does not stop for it:
+No. Players do not notice it, and the server does not stop for it. This is for saving mode, and for the calls that also wait in quick mode:
 
 - A game running at 60 FPS draws a new picture every 17 ms. The answer is there before the next one.
 - FXServer runs its scripts about every 50 ms. 4 ms is a small part of that.
 - Only the script that asked waits. All other scripts and players go on.
 
-It adds up only when one script makes many changes one after the other: paying 100 players in a loop takes about 0.4 seconds. Start each payment in its own `CreateThread` and they are saved together.
+It adds up only when one script makes many changes one after the other: in saving mode, paying 100 players in a loop takes about 0.4 seconds. Start each payment in its own `CreateThread` and they are saved together.
 
 ## Why not keep everything in memory?
 
@@ -43,7 +43,7 @@ FSX writes each change as it happens, in both modes. A crash costs nothing in sa
 
 ## Which mode should I use?
 
-- **Stay with saving mode** if you are not sure. It is fast enough for a normal server and never loses a confirmed change.
-- **Use quick mode** if you run scripts that make many small changes in a row, or that expect an answer without waiting.
+- **Stay with quick mode** if you are not sure. Scripts get their answer without waiting, and only a crash of FXServer or a power loss can cost the last moments.
+- **Use saving mode** if no confirmed change may ever be lost.
 
-Only simple changes are quick. Transfers between players, shops, vehicles and unique items always wait for the disk. [Quick calls](scripting.md#quick-calls) has the full list.
+Only simple changes are quick. Transfers between players, shops and vehicles always wait for the disk. [Quick calls](scripting.md#quick-calls) has the full list.

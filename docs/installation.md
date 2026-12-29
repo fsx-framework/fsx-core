@@ -88,7 +88,7 @@ Register the core and its backups with Task Scheduler, as [`packaging/windows/RE
 ## Connect FXServer
 
 1. Copy `resources/fsx_core` into your server's resources. Copy the examples from `resources/[fsx_examples]` if you want them.
-2. Make `credentials/<profile>/adapter/adapter.cfg` readable by the FXServer account only. Keep it outside your resources.
+2. Give the FXServer account read access to `credentials/<profile>/adapter/adapter.cfg`, and no other account. The core stays the owner, because it [renews the credentials](operations.md#credentials) in this file. Keep it outside your resources.
 3. Start FXServer with `+set onesync on`, and add to `server.cfg`:
 
 ```cfg

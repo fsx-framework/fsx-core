@@ -568,18 +568,27 @@ pub enum Lookup {
 pub const STARTER: &str = "starter";
 
 /// Place `[identity.starter] items` into a new, empty bag with `limits`, in
-/// the given order: each item fills slots as an issuance does. Returns each
-/// item's slot changes, or `NO_CAPACITY` when they do not all fit.
+/// the given order: each item fills slots as an issuance does. `mint` names
+/// the units of a unique item. Returns each item's slot changes, or
+/// `NO_CAPACITY` when they do not all fit.
 pub fn plan_starter(
     limits: crate::inventory::ContainerLimits,
     items: &[(crate::inventory::ItemId, crate::inventory::ItemSpec, u32)],
+    mut mint: impl FnMut(&crate::inventory::ItemId, u32) -> Vec<crate::items::ItemInstanceId>,
 ) -> Result<Vec<Vec<crate::inventory::Change>>, fsx_types::ReceiptReason> {
     use crate::inventory::Contents;
     use fsx_types::ReceiptReason;
     let mut contents = Contents::new(limits, Vec::new()).map_err(|_| ReceiptReason::NoCapacity)?;
     let mut plans = Vec::with_capacity(items.len());
     for (item, spec, quantity) in items {
-        let changes = contents.place(item, *spec, *quantity)?;
+        let changes = if !spec.is_unique() {
+            contents.place(item, *spec, *quantity)?
+        } else if *quantity <= limits.slot_limit() {
+            contents.place_instances(item, *spec, &mint(item, *quantity))?
+        } else {
+            // One slot each: more than the bag has are not minted at all.
+            return Err(ReceiptReason::NoCapacity);
+        };
         contents = contents
             .after(&changes, *spec)
             .map_err(|_| ReceiptReason::NoCapacity)?;

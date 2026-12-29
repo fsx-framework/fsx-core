@@ -29,8 +29,8 @@ const R = globalThis.FSXQuickRules;
 const W = globalThis.FSXWire;
 const { INPUTS, pick, decimal, storedValue } = globalThis.FSXGameplay;
 const SELF = GetCurrentResourceName();
-/** A timer that does not wait for the resource's turn. */
 const { randomBytes } = require('node:crypto');
+/** A timer that does not wait for the resource's turn. */
 const setNodeTimeout = require('node:timers').setTimeout;
 const FILE = '.quick-calls.json';
 
@@ -41,7 +41,7 @@ const BUDGET_MS = 5000;
 const RETRY_MS = 250;
 const SEND_MS = 2;
 const AWAKE_MS = 5000;
-/** A budget answer is asked for again after this long, and at most this often. */
+/** A budget answer is asked for again after this long, and one that is too low at most this often. */
 const LEFT_FRESH_MS = 600000;
 const LEFT_EVERY_MS = 5000;
 /** How long a character waits after a normal call whose outcome is unknown. */
@@ -80,8 +80,14 @@ const BLOCK = 56;
 const busy = new Map();
 /** player record -> its open changes and what the core last said. */
 const players = new Map();
-/** `resource\0item` -> what is left of its hourly budget. */
+/**
+ * `resource\0item` -> what is left of its hourly budget. An old answer may be
+ * too low, never too high: what the script gave since is taken off, and what
+ * it gave before only runs out.
+ */
 const budgets = new Map();
+/** Resource -> what it gave of each item since its whole budget was asked for. */
+const asked = new Map();
 /** `resource\0item` -> normal grants the core has not answered. */
 const granting = new Map();
 /** Character or resource name -> its bucket of the core's rate. */
@@ -294,14 +300,40 @@ function recall() {
 function ask(key, resource, itemId, characterId) {
   // The core must have seen every grant this side counted.
   if (granting.has(key) || !flush()) return;
-  const now = performance.now();
-  const b = { left: 0, at: now, since: 0, asking: true };
+  const b = budgets.get(key) || { left: 0 };
   const refused = A.request('decided', { resource, characterId, method: 'inventory.left', input: { itemId } }, { budgetMs: BUDGET_MS }, (r) => {
     if (budgets.get(key) !== b) return;
     b.asking = false;
     if (!r.error && Number.isInteger(r.value.left)) b.left = r.value.left - b.since;
   });
-  if (!refused) budgets.set(key, b);
+  if (refused) return;
+  Object.assign(b, { at: performance.now(), since: 0, asking: true });
+  budgets.set(key, b);
+}
+
+/**
+ * What is left of every hourly budget of `resource`, asked for as soon as it
+ * is registered: the first grant of an item is then as quick as the next.
+ */
+function askAll(resource, after, since) {
+  if (after === undefined && !flush()) return;
+  const at = performance.now();
+  const input = after === undefined ? {} : { after };
+  const refused = A.request('decided', { resource, method: 'inventory.left', input }, { budgetMs: BUDGET_MS }, (r) => {
+    if (asked.get(resource) !== since) return;
+    if (r.error || r.value.left === null || typeof r.value.left !== 'object') {
+      asked.delete(resource);
+      return;
+    }
+    for (const [itemId, left] of Object.entries(r.value.left)) {
+      const key = `${resource}\0${itemId}`;
+      if (!budgets.has(key) && !granting.has(key) && Number.isInteger(left)) budgets.set(key, { left: left - (since.get(itemId) || 0), at, since: 0, asking: false });
+    }
+    if (typeof r.value.next === 'string') askAll(resource, r.value.next, since);
+    else asked.delete(resource);
+  });
+  if (refused) asked.delete(resource);
+  else asked.set(resource, since);
 }
 
 /** Units of its hourly budget `resource` may still grant, as far as known. */
@@ -309,14 +341,13 @@ function leftOf(resource, itemId, quantity, characterId) {
   const key = `${resource}\0${itemId}`;
   const b = budgets.get(key);
   const age = b ? performance.now() - b.at : Infinity;
-  if (!b || age > LEFT_FRESH_MS || (!b.asking && b.left < quantity && age > LEFT_EVERY_MS)) {
-    ask(key, resource, itemId, characterId);
-    return 0;
-  }
-  return b.asking ? 0 : b.left;
+  if (age > LEFT_FRESH_MS || (!b.asking && b.left < quantity && age > LEFT_EVERY_MS)) ask(key, resource, itemId, characterId);
+  return b ? b.left : 0;
 }
 
 function spend(resource, itemId, quantity) {
+  const since = asked.get(resource);
+  if (since) since.set(itemId, (since.get(itemId) || 0) + quantity);
   const b = budgets.get(`${resource}\0${itemId}`);
   if (!b) return;
   b.left -= quantity;
@@ -390,24 +421,30 @@ function encodable(input) {
   }
 }
 
-function decide(method, input, who, record, s, me) {
+function decide(method, input, who, record, s, me, operationId) {
   if (method.startsWith('money.')) return R.money(method, input, me, record.view, cfg);
   if (method === 'data.set') return R.data(input, s.data.get(who.name), encodable);
   const bag = globalThis.FSXItems.bag(record);
+  if (!bag || (input.metadata !== undefined && !encodable(input))) return null;
+  if (method === 'inventory.take') return R.take(input, me, bag);
+  if (method === 'inventory.setMetadata') return R.setMetadata(input, me, bag);
   const def = globalThis.FSXItems.definition(input.itemId);
-  if (!bag || !def) return null;
+  if (!def) return null;
   if (method === 'inventory.takeItem') return R.takeItem(input, me, bag, def);
-  if (def.unique) return null;
   const mass = globalThis.FSXItems.massOf(bag);
-  return R.grant(input, me, bag, def, mass, leftOf(who.name, def.id, input.quantity, me));
+  const left = leftOf(who.name, def.id, input.quantity, me);
+  if (def.unique) return R.grantUnique(input, me, bag, def, mass, left, (n) => R.numbers(me, who.name, operationId, n));
+  return R.grant(input, me, bag, def, mass, left);
 }
 
 function clean(method, input, plain) {
   const out = plain ? input : pick(input, INPUTS[method]);
   if (method === 'data.set') {
     out.value = storedValue(input);
-    if (out.expectedVersion !== undefined) out.expectedVersion = decimal(out.expectedVersion);
+  } else if (Array.isArray(out.metadata) && out.metadata.length === 0) {
+    out.metadata = {}; // an empty Lua table
   }
+  if (out.expectedVersion !== undefined) out.expectedVersion = decimal(out.expectedVersion);
   return out;
 }
 
@@ -431,7 +468,7 @@ function quick(method, handle, input, operationId, plain) {
   const wanted = clean(method, input, plain);
   if (wanted.characterId !== undefined && wanted.characterId !== me) return null;
   const s = stateOf(record);
-  const d = decide(method, wanted, who, record, s, me);
+  const d = decide(method, wanted, who, record, s, me, operationId);
   if (!d || !pay(me, who.name, false)) return null;
   const e = { record, state: s, sent: false, resource: who.name, characterId: me, sessionId: record.sessionId, method, input: wanted, operationId };
   remember(who.name, operationId, method, { record, src: at.src, me, s });
@@ -656,6 +693,7 @@ A.observe({
     A.now();
     cfg = adapter && adapter.quick ? adapter.quick : null;
     budgets.clear();
+    asked.clear();
     buckets.clear();
     minted.clear();
     blocks.clear();
@@ -672,6 +710,12 @@ A.quick({
   hold,
   flush,
   normal,
+  /** A script may give or take items: read what that takes before it does. */
+  registered(name, entry) {
+    if (!cfg || !entry.decides.some((method) => method.startsWith('inventory.'))) return;
+    globalThis.FSXItems.prepare();
+    if (entry.decides.includes('inventory.grant')) askAll(name, undefined, new Map());
+  },
   stop() {
     flush();
     if (journal.length > 0) keep();
@@ -742,7 +786,7 @@ exports('fsxQuickFlat', (method, known, sessionId, generation, operationId, a, b
   const receipt = quick(method, { sessionId, generation }, { [names[0]]: a, [names[1]]: b, [names[2]]: c }, operationId, true);
   if (!receipt) return null;
   if (method === 'data.set') return receipt.result.version;
-  if (!known || method === 'inventory.takeItem') return JSON.stringify(receipt);
+  if (!known || method === 'inventory.takeItem' || receipt.result.instanceIds) return JSON.stringify(receipt);
   return method === 'inventory.grant' ? receipt.result.version : true;
 });
 

@@ -21,12 +21,12 @@ impl<S: Storage> Worker<S> {
     /// for here, on the executor.
     pub(super) fn execute_decided(
         &mut self,
-        character: CharacterId,
+        character: Option<CharacterId>,
         command: Command,
     ) -> Result<Response, Fault> {
         let began = Instant::now();
         loop {
-            self.decided = Some(character.clone());
+            self.decided = character.clone();
             let response = self.execute(command.clone());
             self.decided = None;
             match response? {

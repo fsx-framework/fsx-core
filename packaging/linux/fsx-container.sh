@@ -16,8 +16,9 @@
 #   FSX_BACKUP_KEEP     number of backups that stay (72)
 #
 # The first start creates what is missing. Every start updates the world to
-# the release and renews credentials that run out within 14 days. When the
-# server ends, the core finishes its work and stops too.
+# the release. The core renews its credentials by itself; the ones that run out
+# within 14 days all the same, or did already, are renewed before the start.
+# When the server ends, the core finishes its work and stops too.
 #
 # A console line that starts with "fsx" is a command of the core, such as
 #   fsx resources sync --resources resources --apply
@@ -102,6 +103,8 @@ renew() {
     report=$("$FSX" check --config "$CONFIG" 2>&1)
     if [[ $report =~ \"daysLeft\":(-?[0-9]+) ]]; then
         [ "${BASH_REMATCH[1]}" -gt "$RENEW_DAYS" ] && return
+    elif [[ $report == *'"renewal":true'* ]]; then
+        return # a change that stopped midway: the core finishes it
     elif [[ $report != *expired* ]]; then
         printf '%s\n' "$report"
         fail "the core cannot start, see the lines above"

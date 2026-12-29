@@ -2,6 +2,8 @@
 
 On a panel such as Pterodactyl or Pelican every server is a container. The core runs in the same container as FXServer and starts and stops with it. Every server has its own core and its own world.
 
+[FSX Starter](https://github.com/fsx-framework/fsx-starter) does the steps on this page for you and brings the FSX packages with it.
+
 ## Pterodactyl and Pelican
 
 You need a server that already runs with the FiveM egg, and access to the admin area of the panel.
@@ -68,7 +70,7 @@ A verified backup goes to `fsx-world/backups` every 10 minutes, and the newest 7
 3. Replace `fsx_core` in the server's resources with the one of the new release.
 4. Start the server. If the world needs an update, the script makes a backup first.
 
-Credentials are renewed at a start in their last 14 days, so restart the server at least every two weeks.
+The core renews its credentials every 45 days, and FXServer loads them when it starts. Restart the server at least once a month.
 
 ### Settings
 
@@ -115,7 +117,7 @@ services:
       - ./fsx-world/credentials/demo-local/adapter:/fsx-adapter:ro
 ```
 
-Unpack the release into `fsx`, create the folder `fsx-world` for user 1000 and use `exec /fsx-adapter/adapter.cfg` in `server.cfg`. Restart both services together, because the core may have new credentials.
+Unpack the release into `fsx`, create the folder `fsx-world` for user 1000 and use `exec /fsx-adapter/adapter.cfg` in `server.cfg`. Restart both services at least once a month: the core renews its credentials, and FXServer loads them when it starts.
 
 ## Other images
 

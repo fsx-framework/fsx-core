@@ -314,7 +314,7 @@ local function quick(method, actor, input, operationId)
         return nil
     end
     local fields, known, answer = FLAT[method], live[actor.sessionId], nil
-    if known and known.generation == actor.generation and plain(input, fields, known) then
+    if known and known.generation == actor.generation and fields and plain(input, fields, known) then
         local a, b, c = input[fields[1]], input[fields[2]], input[fields[3]]
         local whole = currency == nil or known.characterId == nil
         answer = 0
@@ -1030,7 +1030,7 @@ end
 --- Durable: remove items from a bag slot: input { characterId?, slot,
 --- itemId, quantity, expectedVersion, reason, instanceId? }.
 function FSX.inventory.take(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxInventoryTake(actor, input, operationId, cb) end, callback)
+    return durable('inventory.take', 'fsxInventoryTake', actor, input, operationId, callback)
 end
 
 --- Durable: remove `quantity` units of one item across the bag's slots in
@@ -1078,7 +1078,7 @@ end
 --- slot, instanceId, metadata, expectedVersion }. metadata is an object of
 --- at most 1 KiB, keys of a-z 0-9 _, nested at most 2 deep.
 function FSX.inventory.setMetadata(actor, input, operationId, callback)
-    return async(function(cb) return core:fsxInventorySetMetadata(actor, input, operationId, cb) end, callback)
+    return durable('inventory.setMetadata', 'fsxInventorySetMetadata', actor, input, operationId, callback)
 end
 
 --- Durable: input { statusId, delta, reason }. `delta` is a nonzero

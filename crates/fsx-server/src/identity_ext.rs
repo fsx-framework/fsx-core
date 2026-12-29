@@ -13,6 +13,7 @@ use fsx_domain::containers::{Bucket, Centimetres, Position};
 use fsx_domain::data::{DataKey, DataValue, DataVersion, Namespace, PAGE};
 use fsx_domain::identity::{CreateCharacter, DisplayName, Slot};
 use fsx_domain::inventory::ItemId;
+use fsx_domain::items::ItemInstanceId;
 use fsx_domain::moderation::{
     Ban, BanDuration, BanId, BanReason, BanTarget, MAX_IDENTIFIERS, Rank, StaffDef,
     StaffIdentifier, StaffRole, Unban,
@@ -167,18 +168,16 @@ pub fn config(
                     "identity.starter.items.{item_str}: unknown item"
                 )));
             };
-            // A unique item's units are instances that only inventory.grant
-            // mints, under a budget.
-            if def.spec.is_unique() {
-                return Err(ConfigError(format!(
-                    "identity.starter.items.{item_str}: {item_str} is unique; starter items are fungible only"
-                )));
-            }
             plan_input.push((item.clone(), def.spec, qty));
             starter_items_map.insert(item_str, qty);
             starter_items.push((item, qty));
         }
-        fsx_domain::profile::plan_starter(inv.catalog.bag, &plan_input).map_err(|_| {
+        let mut units = 0u128..;
+        let mint = |_: &ItemId, n: u32| {
+            let some = units.by_ref().take(n as usize);
+            some.map(ItemInstanceId::from_bits).collect()
+        };
+        fsx_domain::profile::plan_starter(inv.catalog.bag, &plan_input, mint).map_err(|_| {
             ConfigError("identity.starter.items: items do not fit in a new character's bag".into())
         })?;
     }

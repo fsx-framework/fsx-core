@@ -403,6 +403,8 @@ globalThis.FSXItems = Object.freeze({
     checkRegistrations(A.self());
     return null;
   },
+  /** Read the catalog now, so that `definition` answers later. */
+  prepare: () => checkRegistrations(A.self()),
   /** The tracked bag changed without a read. */
   refreshed(record) {
     const src = A.sourceOf(record.sessionId);

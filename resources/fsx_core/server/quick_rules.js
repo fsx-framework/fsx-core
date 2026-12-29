@@ -13,9 +13,16 @@
  * inside one function scope.
  */
 (function (root) {
+  const { createHash } = require('node:crypto');
+
   /** fsx-types `MAX_AMOUNT` and the most a wallet holds. */
   const MAX_AMOUNT = 9000000000000;
   const MAX_UNITS = 100;
+  /** Units of a unique item one call gives or takes (fsx-domain `MAX_UNIQUE_GRANT`). */
+  const MAX_UNIQUE = 16;
+  const MAX_DETAILS_BYTES = 1024;
+  const MAX_WIRE_INT = 2147483647;
+  const DETAIL_KEY = /^[a-z0-9_]{1,32}$/;
   const MAX_VALUE_BYTES = 8000;
   const MAX_VALUE_DEPTH = 6;
   const MAX_REASON = 48;
@@ -92,7 +99,32 @@
 
   const nextVersion = (v) => (typeof v === 'string' && VERSION.test(v) ? String(Number(v) + 1) : null);
   const ITEM_FIELDS = ['characterId', 'itemId', 'quantity', 'reason'];
-  const itemInput = (input) => only(input, ITEM_FIELDS) && unitsOk(input.quantity) && reasonOk(input.reason);
+  const UNIQUE_FIELDS = [...ITEM_FIELDS, 'metadata'];
+  const SLOT_FIELDS = [...ITEM_FIELDS, 'slot', 'expectedVersion', 'instanceId'];
+  const itemInput = (input, fields = ITEM_FIELDS) => only(input, fields) && unitsOk(input.quantity) && reasonOk(input.reason);
+
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const detailText = (v) => typeof v === 'string' && v.isWellFormed();
+  const detailCount = (v) => Number.isInteger(v) && v >= 0 && v <= MAX_WIRE_INT && !Object.is(v, -0);
+  const detail = (v) => typeof v === 'boolean' || detailText(v) || detailCount(v);
+  const detailFields = (v, ok) => Object.keys(v).every((k) => DETAIL_KEY.test(k) && ok(v[k]));
+
+  /** Whether the keys the core knows of a weapon have their types. */
+  function weaponOk(v) {
+    if (v.serial !== undefined && !(detailText(v.serial) && v.serial !== '' && Buffer.byteLength(v.serial) <= 32)) return false;
+    if (v.ammo !== undefined && !detailCount(v.ammo)) return false;
+    if (v.components !== undefined && !(Array.isArray(v.components) && v.components.every(detailText))) return false;
+    return v.durability === undefined || (detailCount(v.durability) && v.durability <= 100);
+  }
+
+  /** A copy of `v` as details of a unique item, which the core stores as they are, or null. */
+  function details(v) {
+    if (!isObject(v)) return null;
+    const inner = (x) => (Array.isArray(x) ? x.every(detail) : isObject(x) ? detailFields(x, detail) : detail(x));
+    if (!detailFields(v, inner) || !weaponOk(v)) return null;
+    const text = JSON.stringify(v);
+    return Buffer.byteLength(text) <= MAX_DETAILS_BYTES ? JSON.parse(text) : null;
+  }
 
   /**
    * `inventory.grant` of a stackable item into the listed `bag` of `mass`
@@ -127,13 +159,90 @@
     };
   }
 
-  /** `inventory.takeItem` of a stackable item, lowest slots first: `{ result, bag }` or null. */
+  /**
+   * The instance IDs the core makes for `count` units of a unique item granted
+   * under `operationId` (fsx-storage `inventory::instances`).
+   */
+  function numbers(me, resource, operationId, count) {
+    const seed = `character\0${me}\0${resource}\0${operationId}`;
+    return Array.from({ length: count }, (_, n) => {
+      const hash = createHash('sha256');
+      for (const part of ['fsx-instance', seed, String(n)]) {
+        const length = Buffer.alloc(8);
+        length.writeUInt32BE(Buffer.byteLength(part), 4);
+        hash.update(length).update(part);
+      }
+      return `inst_${hash.digest('hex').slice(0, 32)}`;
+    });
+  }
+
+  /**
+   * `inventory.grant` of a unique item: one empty slot per unit, the lowest
+   * first. `numbers(n)` are the instance IDs the core will make for them.
+   */
+  function grantUnique(input, me, bag, def, mass, left, numbers) {
+    if (!itemInput(input, UNIQUE_FIELDS) || !def || !def.unique || mass === null) return null;
+    const { quantity } = input;
+    const version = nextVersion(bag.version);
+    const metadata = details(input.metadata === undefined ? {} : input.metadata);
+    if (metadata === null || version === null || quantity > left || quantity > MAX_UNIQUE) return null;
+    if (mass + def.massG * quantity > bag.massLimitG) return null;
+    const used = new Set(bag.items.map((s) => s.slot));
+    const free = [];
+    for (let slot = 1; slot <= bag.slotLimit && free.length < quantity; slot++) if (!used.has(slot)) free.push(slot);
+    if (free.length < quantity) return null;
+    const instanceIds = numbers(quantity);
+    const items = [...bag.items, ...free.map((slot, i) => ({ slot, itemId: def.id, label: def.label, quantity: 1, instanceId: instanceIds[i], metadata }))];
+    items.sort((a, b) => a.slot - b.slot);
+    return {
+      result: { characterId: me, itemId: def.id, quantity, version, instanceIds, metadata },
+      bag: { ...bag, version, items },
+    };
+  }
+
+  /**
+   * `inventory.take` out of one slot of the bag as the script saw it:
+   * `{ result, bag }` or null.
+   */
+  function take(input, me, bag) {
+    const { slot, itemId, quantity, reason, instanceId } = input;
+    if (!itemInput(input, SLOT_FIELDS) || input.expectedVersion !== bag.version) return null;
+    const version = nextVersion(bag.version);
+    const place = bag.items.findIndex((s) => s.slot === slot);
+    const stack = bag.items[place];
+    if (version === null || !stack || stack.itemId !== itemId || stack.quantity < quantity) return null;
+    if (instanceId !== undefined && instanceId !== stack.instanceId) return null;
+    const rest = stack.quantity - quantity;
+    const items = rest > 0 ? bag.items.with(place, { ...stack, quantity: rest }) : bag.items.toSpliced(place, 1);
+    const result = { characterId: me, itemId, quantity, reason, version, slots: [{ slot, itemId, quantity: rest }] };
+    if (stack.instanceId !== undefined) Object.assign(result, { instanceId: stack.instanceId, metadata: stack.metadata });
+    return { result, bag: { ...bag, version, items } };
+  }
+
+  /** `inventory.setMetadata` of the unique item the script saw in a slot: `{ result, bag }` or null. */
+  function setMetadata(input, me, bag) {
+    const { slot, instanceId } = input;
+    if (!only(input, ['characterId', 'slot', 'instanceId', 'metadata', 'expectedVersion'])) return null;
+    if (typeof instanceId !== 'string' || input.expectedVersion !== bag.version) return null;
+    const version = nextVersion(bag.version);
+    const metadata = details(input.metadata);
+    const place = bag.items.findIndex((s) => s.slot === slot);
+    const stack = bag.items[place];
+    if (version === null || metadata === null || !stack || stack.instanceId !== instanceId) return null;
+    return {
+      result: { characterId: me, slot, itemId: stack.itemId, instanceId, metadata, version },
+      bag: { ...bag, version, items: bag.items.with(place, { ...stack, metadata }) },
+    };
+  }
+
+  /** `inventory.takeItem`, lowest slots first: `{ result, bag }` or null. */
   function takeItem(input, me, bag, def) {
-    if (!itemInput(input) || !def || def.unique) return null;
+    if (!itemInput(input) || !def || (def.unique && input.quantity > MAX_UNIQUE)) return null;
     const version = nextVersion(bag.version);
     if (version === null) return null;
     let rest = input.quantity;
     const slots = [];
+    const instanceIds = [];
     const items = [];
     for (const s of bag.items) {
       if (rest === 0 || s.itemId !== def.id) {
@@ -143,13 +252,13 @@
       const quantity = s.quantity - Math.min(s.quantity, rest);
       rest -= s.quantity - quantity;
       slots.push({ slot: s.slot, itemId: def.id, quantity });
+      if (s.instanceId !== undefined) instanceIds.push(s.instanceId);
       if (quantity > 0) items.push({ ...s, quantity });
     }
     if (rest > 0) return null;
-    return {
-      result: { characterId: me, itemId: def.id, quantity: input.quantity, reason: input.reason, version, slots },
-      bag: { ...bag, version, items },
-    };
+    const result = { characterId: me, itemId: def.id, quantity: input.quantity, reason: input.reason, version, slots };
+    if (instanceIds.length > 0) result.instanceIds = instanceIds;
+    return { result, bag: { ...bag, version, items } };
   }
 
   function depthOf(v) {
@@ -214,7 +323,7 @@
     return fields > 0;
   }
 
-  const api = Object.freeze({ change, small, next, money, grant, takeItem, data, balanceOf });
+  const api = Object.freeze({ change, small, next, money, grant, grantUnique, take, takeItem, setMetadata, details, numbers, data, balanceOf });
   if (typeof module === 'object' && module && module.exports) module.exports = api;
   root.FSXQuickRules = api;
 })(globalThis);

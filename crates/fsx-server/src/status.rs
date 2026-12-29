@@ -31,9 +31,6 @@ use std::path::{Path, PathBuf};
 
 /// Backup policy: at most 15 minutes of exposure on host loss.
 pub const RECOVERY_POINT_SECS: i64 = 15 * 60;
-/// Warn when credentials expire within 14 days.
-const CREDENTIAL_WARN_DAYS: i64 = 14;
-
 /// Where `serve` records its last run.
 pub fn run_record(db: &Path) -> PathBuf {
     sidecar(db, ".run.json")
@@ -129,14 +126,29 @@ pub fn report(cfg: &Config, flags: &[String]) -> Result<Value, Failure> {
     let storage = storage(cfg, owned, &mut f);
     let credentials = match crate::tls::load(cfg) {
         Ok(c) => {
-            if c.days_left < CREDENTIAL_WARN_DAYS {
+            if c.days_left < crate::renewal::WARN_DAYS {
                 f.warnings.push(finding(
                     "credentials_expiring",
                     format!("the credential profile expires in {} day(s)", c.days_left),
                     "schedule and test a credential rotation",
                 ));
             }
+            if crate::renewal::unfinished(cfg) {
+                f.warnings.push(finding(
+                    "credentials_unfinished",
+                    "a renewal of the credential profile stopped midway",
+                    "read `credentials.renewal_failed` in the core's log; the core tries again at its next start",
+                ));
+            }
             json!({"profile": cfg.adapter.credential_profile, "daysLeft": c.days_left})
+        }
+        Err(e) if crate::renewal::preflight(cfg).is_ok() => {
+            f.warnings.push(finding(
+                "credentials_renewal",
+                e,
+                "start the core, which renews the profile, then restart FXServer",
+            ));
+            json!({"profile": cfg.adapter.credential_profile, "renewal": true})
         }
         Err(e) => {
             f.failures.push(finding(
