@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fsx-framework/fsx-core/schemas/wire/frames.schema.json",
+  "spdx": "Apache-2.0",
+  "title": "FSX Wire 1.0 Frame Envelopes",
+  "description": "Machine-readable schema for FSX wire 1.0 length-prefixed JSON frames (ALPN: fsx/1). Mirrors docs/protocol.md and crates/fsx-server/src/wire.rs.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/hello" },
+    { "$ref": "#/$defs/ping" },
+    { "$ref": "#/$defs/pong" },
+    { "$ref": "#/$defs/register" },
+    { "$ref": "#/$defs/retire" },
+    { "$ref": "#/$defs/bind" },
+    { "$ref": "#/$defs/close" },
+    { "$ref": "#/$defs/repair" },
+    { "$ref": "#/$defs/installed" },
+    { "$ref": "#/$defs/call" },
+    { "$ref": "#/$defs/decided" },
+    { "$ref": "#/$defs/result" },
+    { "$ref": "#/$defs/draining" },
+    { "$ref": "#/$defs/refused" }
+  ],
+  "$defs": {
+    "token": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "worldId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+    },
+    "positiveDecimal": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 19,
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "operationId": {
+      "type": "string",
+      "minLength": 68,
+      "maxLength": 68,
+      "pattern": "^op\\.[0-9a-f]{32}\\.[0-9a-f]{32}$"
+    },
+    "wireInt": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "budgetMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120000
+    },
+    "shortStrings": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "errorObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "retry"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "maxLength": 200 },
+        "retry": {
+          "type": "string",
+          "enum": ["fix", "never", "refresh", "backoff", "resolve", "operator"]
+        },
+        "retryAfterMs": { "$ref": "#/$defs/wireInt" }
+      }
+    },
+    "hello": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "world", "versions", "required", "maxFrame"],
+      "properties": {
+        "kind": { "const": "hello" },
+        "world": { "$ref": "#/$defs/worldId" },
+        "versions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "required": { "$ref": "#/$defs/shortStrings" },
+        "maxFrame": { "type": "integer", "minimum": 1, "maximum": 65536 },
+        "accepts": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 3,
+          "items": { "type": "string", "enum": ["adapter", "audit", "moneyChanges"] }
+        }
+      }
+    },
+    "ping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "nonce"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "ping" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "nonce": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "pong": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "nonce"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "pong" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "nonce": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "register": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "resource", "instance", "required", "sdkVersion"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "register" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "resource": { "$ref": "#/$defs/token" },
+        "instance": { "$ref": "#/$defs/token" },
+        "required": { "$ref": "#/$defs/shortStrings" },
+        "sdkVersion": { "type": "string", "minLength": 1 }
+      }
+    },
+    "retire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "resource", "instance"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "retire" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "resource": { "$ref": "#/$defs/token" },
+        "instance": { "$ref": "#/$defs/token" }
+      }
+    },
+    "bind": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "source", "nonce", "provider", "identifier", "tokens"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "bind" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "source": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "nonce": { "$ref": "#/$defs/token" },
+        "provider": { "type": "string" },
+        "identifier": { "type": "string" },
+        "tokens": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "close": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "nonce", "reason"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "close" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "nonce": { "$ref": "#/$defs/token" },
+        "reason": { "type": "string" },
+        "sessionId": { "$ref": "#/$defs/token" }
+      }
+    },
+    "repair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "sessionId", "generation", "lastRev", "syncId"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "repair" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "sessionId": { "$ref": "#/$defs/token" },
+        "generation": { "$ref": "#/$defs/wireInt" },
+        "lastRev": { "$ref": "#/$defs/positiveDecimal" },
+        "syncId": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "installed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "sessionId", "generation", "syncId", "rev"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "installed" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "sessionId": { "$ref": "#/$defs/token" },
+        "generation": { "$ref": "#/$defs/wireInt" },
+        "syncId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "rev": { "$ref": "#/$defs/positiveDecimal" }
+      }
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "resource", "instance", "method", "input"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "call" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "resource": { "$ref": "#/$defs/token" },
+        "instance": { "$ref": "#/$defs/token" },
+        "sessionId": { "$ref": "#/$defs/token" },
+        "generation": { "$ref": "#/$defs/wireInt" },
+        "method": { "type": "string", "minLength": 1 },
+        "input": { "type": "object" },
+        "operationId": { "$ref": "#/$defs/operationId" }
+      },
+      "dependentRequired": {
+        "sessionId": ["generation"],
+        "generation": ["sessionId"]
+      }
+    },
+    "decided": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId", "budgetMs", "resource", "method", "input"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "decided" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "budgetMs": { "$ref": "#/$defs/budgetMs" },
+        "resource": { "$ref": "#/$defs/token" },
+        "characterId": { "$ref": "#/$defs/token" },
+        "method": { "type": "string", "minLength": 1 },
+        "input": { "type": "object" },
+        "operationId": { "$ref": "#/$defs/operationId" },
+        "sessionId": { "$ref": "#/$defs/token" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "requestId"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "result" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "requestId": { "$ref": "#/$defs/positiveDecimal" },
+        "requires": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sessionId", "generation", "rev"],
+          "properties": {
+            "sessionId": { "$ref": "#/$defs/token" },
+            "generation": { "$ref": "#/$defs/wireInt" },
+            "rev": { "$ref": "#/$defs/positiveDecimal" }
+          }
+        },
+        "value": {},
+        "error": { "$ref": "#/$defs/errorObject" }
+      }
+    },
+    "draining": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "epoch", "linkId", "remainingMs", "reason"],
+      "properties": {
+        "v": { "const": "1.0" },
+        "kind": { "const": "draining" },
+        "epoch": { "$ref": "#/$defs/token" },
+        "linkId": { "$ref": "#/$defs/token" },
+        "remainingMs": { "$ref": "#/$defs/wireInt" },
+        "reason": { "type": "string" }
+      }
+    },
+    "refused": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "code", "message", "retry"],
+      "properties": {
+        "kind": { "const": "refused" },
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "maxLength": 200 },
+        "retry": {
+          "type": "string",
+          "enum": ["fix", "never", "refresh", "backoff", "resolve", "operator"]
+        }
+      }
+    }
+  }
+}

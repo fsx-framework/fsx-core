@@ -1,0 +1,252 @@
+{
+  "spdx": "Apache-2.0",
+  "about": "Canonical FSX wire 1.0 conformance vectors shared across fsx-protocol (Rust) and external companion harnesses (e.g. Blood fsx_wire). Frame payloads are UTF-8 JSON objects prefixed with a 4-byte unsigned big-endian length <= 65536.",
+  "version": "1.0",
+  "limits": {
+    "max_frame_bytes": 65536,
+    "adapter_max_depth": 8,
+    "core_max_depth": 10,
+    "max_entries": 128,
+    "max_wire_int": 2147483647
+  },
+  "frame_valid": [
+    {
+      "name": "hello_minimal",
+      "direction": "to_core",
+      "payload": "{\"kind\":\"hello\",\"world\":\"demo\",\"versions\":[\"1.0\"],\"required\":[\"identity\"],\"maxFrame\":65536}"
+    },
+    {
+      "name": "hello_with_accepts",
+      "direction": "to_core",
+      "payload": "{\"kind\":\"hello\",\"world\":\"prod-01\",\"versions\":[\"1.0\"],\"required\":[\"identity\",\"economy\",\"inventory\"],\"maxFrame\":65536,\"accepts\":[\"adapter\",\"audit\",\"moneyChanges\"]}"
+    },
+    {
+      "name": "ping_frame",
+      "direction": "both",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"ping\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"nonce\":\"n-001\"}"
+    },
+    {
+      "name": "pong_frame",
+      "direction": "both",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"pong\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"nonce\":\"n-001\"}"
+    },
+    {
+      "name": "register_resource",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"register\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"1\",\"budgetMs\":2000,\"resource\":\"fsx_shop\",\"instance\":\"inst_1\",\"required\":[\"shop\"],\"sdkVersion\":\"1.2.0\"}"
+    },
+    {
+      "name": "retire_resource",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"retire\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"2\",\"budgetMs\":2000,\"resource\":\"fsx_shop\",\"instance\":\"inst_1\"}"
+    },
+    {
+      "name": "bind_player",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"bind\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"3\",\"budgetMs\":2000,\"source\":1,\"nonce\":\"conn_abc\",\"provider\":\"license\",\"identifier\":\"0123456789abcdef0123456789abcdef01234567\",\"tokens\":[]}"
+    },
+    {
+      "name": "close_player",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"close\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"4\",\"budgetMs\":2000,\"nonce\":\"conn_abc\",\"reason\":\"disconnect\",\"sessionId\":\"sess_1\"}"
+    },
+    {
+      "name": "call_durable_transfer",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"call\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"5\",\"budgetMs\":2000,\"resource\":\"bank_ui\",\"instance\":\"inst_2\",\"sessionId\":\"sess_1\",\"generation\":1,\"method\":\"money.transfer\",\"input\":{\"to\":\"char_2\",\"amount\":\"12550\",\"reason\":\"gift\"},\"operationId\":\"op.0123456789abcdef0123456789abcdef.fedcba9876543210fedcba9876543210\"}"
+    },
+    {
+      "name": "call_resource_level_no_session",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"call\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"6\",\"budgetMs\":2000,\"resource\":\"bank_ui\",\"instance\":\"inst_2\",\"method\":\"money.balanceAny\",\"input\":{\"characterId\":\"char_1\"}}"
+    },
+    {
+      "name": "repair_view",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"repair\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"7\",\"budgetMs\":2000,\"sessionId\":\"sess_1\",\"generation\":1,\"lastRev\":\"10\",\"syncId\":\"sync_1\"}"
+    },
+    {
+      "name": "installed_view",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"installed\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"8\",\"budgetMs\":2000,\"sessionId\":\"sess_1\",\"generation\":1,\"syncId\":\"sync_1\",\"rev\":\"11\"}"
+    },
+    {
+      "name": "max_wire_int_boundary",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"ping\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"nonce\":\"n\",\"seq\":2147483647}"
+    },
+    {
+      "name": "depth_exact_8",
+      "direction": "to_core",
+      "payload": "{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":{\"g\":{}}}}}}}}"
+    },
+    {
+      "name": "zero_int_value",
+      "direction": "to_core",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"zero\",\"n\":0}"
+    },
+    {
+      "name": "draining_frame",
+      "direction": "to_adapter",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"draining\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"remainingMs\":10000,\"reason\":\"stop\"}"
+    },
+    {
+      "name": "error_result_frame",
+      "direction": "to_adapter",
+      "payload": "{\"v\":\"1.0\",\"kind\":\"result\",\"epoch\":\"ep_1\",\"linkId\":\"lnk_1\",\"requestId\":\"9\",\"error\":{\"code\":\"OVERLOADED\",\"message\":\"busy\",\"retry\":\"backoff\",\"retryAfterMs\":250}}"
+    }
+  ],
+  "frame_invalid": [
+    {
+      "name": "empty_payload",
+      "expected_error": "ZERO_LENGTH",
+      "payload": ""
+    },
+    {
+      "name": "not_an_object_array",
+      "expected_error": "not_object",
+      "payload": "[\"hello\"]"
+    },
+    {
+      "name": "not_an_object_string",
+      "expected_error": "not_object",
+      "payload": "\"hello\""
+    },
+    {
+      "name": "not_an_object_number",
+      "expected_error": "not_object",
+      "payload": "42"
+    },
+    {
+      "name": "trailing_garbage",
+      "expected_error": "syntax",
+      "payload": "{\"kind\":\"ping\"} {}"
+    },
+    {
+      "name": "invalid_json_syntax",
+      "expected_error": "syntax",
+      "payload": "{\"kind\":\"ping\",}"
+    },
+    {
+      "name": "duplicate_key_top_level",
+      "expected_error": "duplicate_key",
+      "payload": "{\"kind\":\"ping\",\"kind\":\"pong\"}"
+    },
+    {
+      "name": "duplicate_key_nested",
+      "expected_error": "duplicate_key",
+      "payload": "{\"input\":{\"a\":1,\"a\":2}}"
+    },
+    {
+      "name": "negative_integer",
+      "expected_error": "number",
+      "payload": "{\"n\":-1}"
+    },
+    {
+      "name": "float_number",
+      "expected_error": "number",
+      "payload": "{\"n\":1.5}"
+    },
+    {
+      "name": "exponent_number",
+      "expected_error": "number",
+      "payload": "{\"n\":1e3}"
+    },
+    {
+      "name": "negative_zero",
+      "expected_error": "number",
+      "payload": "{\"n\":-0}"
+    },
+    {
+      "name": "int_above_max_wire_int",
+      "expected_error": "number",
+      "payload": "{\"n\":2147483648}"
+    },
+    {
+      "name": "depth_9_exceeds_adapter_limit",
+      "expected_error": "depth",
+      "payload": "{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":{\"g\":{\"h\":{}}}}}}}}}"
+    },
+    {
+      "name": "array_depth_9_exceeds_adapter_limit",
+      "expected_error": "depth",
+      "payload": "{\"a\":[[[[[[[[]]]]]]]]}"
+    }
+  ],
+  "types_valid": [
+    {
+      "type": "operation_id",
+      "value": "op.0123456789abcdef0123456789abcdef.fedcba9876543210fedcba9876543210"
+    },
+    {
+      "type": "world_id",
+      "value": "demo-world-1"
+    },
+    {
+      "type": "amount",
+      "value": "12550"
+    },
+    {
+      "type": "amount",
+      "value": "9000000000000"
+    },
+    {
+      "type": "balance",
+      "value": "0"
+    },
+    {
+      "type": "sequence",
+      "value": "9223372036854775807"
+    },
+    {
+      "type": "token",
+      "value": "inst_A-1_b"
+    }
+  ],
+  "types_invalid": [
+    {
+      "type": "operation_id",
+      "value": "op.0123456789ABCDEF0123456789abcdef.fedcba9876543210fedcba9876543210"
+    },
+    {
+      "type": "operation_id",
+      "value": "op.short.short"
+    },
+    {
+      "type": "world_id",
+      "value": "-bad-world"
+    },
+    {
+      "type": "world_id",
+      "value": "BadWorld"
+    },
+    {
+      "type": "amount",
+      "value": "0"
+    },
+    {
+      "type": "amount",
+      "value": "0100"
+    },
+    {
+      "type": "amount",
+      "value": "9000000000001"
+    },
+    {
+      "type": "balance",
+      "value": "00"
+    },
+    {
+      "type": "balance",
+      "value": "-1"
+    },
+    {
+      "type": "sequence",
+      "value": "0"
+    },
+    {
+      "type": "token",
+      "value": "bad token!"
+    }
+  ]
+}
